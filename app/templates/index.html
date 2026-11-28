@@ -6,6 +6,7 @@
 {%- elif nom == 'etiquette' -%}<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5"/>
 {%- elif nom == 'journal' -%}<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>
 {%- elif nom == 'recherche' -%}<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+{%- elif nom == 'cloche' -%}<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>
 {%- elif nom == 'fermer' -%}<path d="M18 6 6 18"/><path d="m6 6 12 12"/>
 {%- endif -%}
 </svg>
@@ -29,6 +30,7 @@
             <a href="#/appareils" data-vue="appareils">{{ icone('appareils') }}<span class="nav-nom">Appareils</span><span class="nav-compte" id="compte-appareils"></span></a>
             <a href="#/a-identifier" data-vue="a-identifier">{{ icone('etiquette') }}<span class="nav-nom">À identifier</span><span class="nav-compte" id="compte-a-identifier"></span></a>
             <a href="#/journal" data-vue="journal">{{ icone('journal') }}<span class="nav-nom">Journal des scans</span></a>
+            <a href="#/alertes" data-vue="alertes">{{ icone('cloche') }}<span class="nav-nom">Alertes</span></a>
         </nav>
         <nav class="reseaux" aria-label="Réseaux">
             <span class="reseaux-titre">Réseaux</span>
@@ -120,6 +122,40 @@
             <p class="note" id="note-appareils"></p>
         </section>
 
+        <!-- Alertes (V3) -->
+        <section class="vue" id="vue-alertes" hidden>
+            <header class="entete">
+                <div class="entete-titre">
+                    <h1>Alertes</h1>
+                    <span class="etat-scan" id="ntfy-etat"></span>
+                </div>
+                <div class="actions">
+                    <button class="btn btn-secondaire" type="button" id="alertes-test">Envoyer une notification de test</button>
+                </div>
+            </header>
+            <div class="rangee-cartes">
+                <div class="carte alertes-reglages">
+                    <div class="carte-tete"><h2>Réglages</h2></div>
+                    <label class="interrupteur">
+                        <input type="checkbox" id="alertes-silence">
+                        <span><span class="interrupteur-titre">Silence</span>
+                        <span class="petit">Les alertes restent consignées ici, mais ne partent plus vers ntfy.</span></span>
+                    </label>
+                    <p class="secondaire petit alertes-regles" id="alertes-regles"></p>
+                </div>
+                <div class="carte">
+                    <div class="carte-tete"><h2>Appareils surveillés</h2></div>
+                    <ul class="liste" id="liste-surveilles"></ul>
+                    <h3 class="sous-titre-carte">Suggérés</h3>
+                    <ul class="liste" id="liste-suggestions"></ul>
+                </div>
+            </div>
+            <div class="carte">
+                <div class="carte-tete"><h2>Dernières alertes</h2></div>
+                <ul class="notifications" id="liste-notifications"></ul>
+            </div>
+        </section>
+
         <!-- Cluster k3s : en direct depuis l'API Kubernetes -->
         <section class="vue" id="vue-cluster" hidden>
             <header class="entete">
@@ -198,9 +234,19 @@
         <div class="frise" id="fiche-frise" role="img"></div>
         <div class="frise-axe mono" id="fiche-frise-axe"></div>
     </section>
+    <label class="interrupteur fiche-surveille">
+        <input type="checkbox" id="fiche-surveille">
+        <span><span class="interrupteur-titre">À surveiller</span>
+        <span class="petit">Alerte ntfy s'il ne répond plus à plusieurs scans rapides d'affilée, puis à son retour.
+        <span id="fiche-surveille-etat"></span></span></span>
+    </label>
     <section class="fiche-bloc">
         <h2>Ports ouverts</h2>
         <div id="fiche-ports"></div>
+    </section>
+    <section class="fiche-bloc">
+        <h2>Historique des ports</h2>
+        <div id="fiche-historique-ports"></div>
     </section>
     <label class="fiche-bloc">
         <span class="fiche-sous-titre">Notes</span>

@@ -91,6 +91,7 @@ function fabricant(d) {
 
 // Le nom donné à la main passe toujours devant le nom suggéré par Kubernetes.
 function nomAffiche(d) {
+    if (d.nom_affiche) return d.nom_affiche;  // V3 : calculé côté serveur, avec sa source
     if (d.custom_name) return d.custom_name;
     if (d.nom_suggere) return d.nom_suggere;
     if (d.hostname) return d.hostname;
@@ -125,18 +126,33 @@ function systemeLong(d) {
     return "Inconnu · lancer un scan approfondi";
 }
 
-function estIdentifie(d) {
-    return !!(d.custom_name || d.nom_suggere);
+// Ordre du nom (V3) : donné à la main, nœud k3s, mDNS, Pi-hole, hostname DNS, fabricant.
+const SOURCES_NOM = {
+    k3s: ["k3s", "Nom suggéré par l'API Kubernetes"],
+    mdns: ["mDNS", "Nom annoncé par l'appareil en mDNS"],
+    pihole: ["Pi-hole", "Nom du client dans Pi-hole"],
+};
+
+function sourceNom(d) {
+    if (d.nom_source) return d.nom_source;
+    if (d.custom_name) return "main";
+    return d.nom_suggere ? "k3s" : "dns";
 }
 
-// Nom + badge « k3s » quand le nom vient de l'API Kubernetes.
+function estIdentifie(d) {
+    return ["main", "k3s", "mdns", "pihole"].includes(sourceNom(d));
+}
+
+// Nom + badge quand le nom est suggéré (k3s, mDNS, Pi-hole) et pas donné à la main.
 function celluleNom(d) {
-    const badge = !d.custom_name && d.nom_suggere ? `<span class="badge-k3s" title="Nom suggéré par l'API Kubernetes">k3s</span>` : "";
+    const s = SOURCES_NOM[sourceNom(d)];
+    const badge = s ? `<span class="badge-k3s" title="${esc(s[1])}">${esc(s[0])}</span>` : "";
     return `<span class="nom-ligne"><span class="${estIdentifie(d) ? "" : "sans-nom"} tronque">${esc(nomAffiche(d))}</span>${badge}</span>`;
 }
 
 function sousTitre(d) {
     if (!d.custom_name && d.nom_suggere) return d.nom_suggere_detail || "nœud k3s";
+    if (sourceNom(d) === "mdns" && d.mdns_modele) return d.mdns_modele;
     if (d.custom_name && d.hostname) return d.hostname;
     return d.nom_suggere && d.custom_name ? `nœud k3s ${d.nom_suggere}` : "—";
 }
@@ -164,6 +180,9 @@ function lireAncre() {
     if (ancre === "maison") return { vue: "appareils", aIdentifier: false, reseau: "maison" };
     if (ancre === "cluster") return { vue: "cluster" };
     if (ancre === "journal") return { vue: "journal" };
+    if (ancre === "alertes") return { vue: "alertes" };
+    const fiche = /^appareil\/(\d+)$/.exec(ancre);  // lien des notifications ntfy
+    if (fiche) return { vue: "appareils", aIdentifier: false, fiche: fiche[1] };
     return { vue: "ensemble" };
 }
 
@@ -184,8 +203,13 @@ function afficherVue() {
         $("#filtre-a-identifier").checked = etat.aIdentifier;
         majTitreAppareils();
         $("#vue-appareils").hidden = false;
+        if (cible.fiche) etat.filtreEtat = "all";
         majSegments();
         chargerAppareils();
+        if (cible.fiche) ouvrirFiche(cible.fiche);
+    } else if (cible.vue === "alertes") {
+        $("#vue-alertes").hidden = false;
+        chargerAlertes();
     } else if (cible.vue === "cluster") {
         $("#vue-cluster").hidden = false;
         chargerCluster();
@@ -467,6 +491,79 @@ function afficherPods() {
         </tr>`).join("") : `<tr><td colspan="4" class="vide">Aucun pod sur ce nœud.</td></tr>`;
 }
 
+// --- Fiche : historique des ports, surveillance (V3) -----------------------
+
+const CHANGEMENTS = { initial: "relevé initial", ouvert: "ouvert", ferme: "fermé" };
+
+async function chargerHistoriquePorts(id) {
+    const el = $("#fiche-historique-ports");
+    let evts = [];
+    try { evts = await api(`/api/devices/${id}/ports`); } catch (e) { evts = []; }
+    el.innerHTML = evts.length ? `<ul class="historique">${evts.map((e) => `
+        <li class="historique-${esc(e.changement)}">
+            <span class="mono">${esc(dateHeure(e.vu_le))}</span>
+            <span class="mono">${esc(e.port)}/${esc(e.protocol)}</span>
+            <span class="secondaire">${esc(e.service || "—")}</span>
+            <span class="changement">${esc(CHANGEMENTS[e.changement] || e.changement)}</span>
+        </li>`).join("")}</ul>` : `<p class="vide-court">Aucun changement relevé.</p>`;
+}
+
+async function basculerSurveillance(ev) {
+    const d = etat.fiche;
+    if (!d) return;
+    try {
+        await api(`/api/devices/${d.id}`, { method: "PUT", body: JSON.stringify({ surveille: ev.target.checked }) });
+        d.surveille = ev.target.checked;
+        annoncer(ev.target.checked ? `« ${nomAffiche(d)} » est surveillé : alerte s'il ne répond plus.` : "Surveillance retirée.");
+    } catch (e) {
+        ev.target.checked = !ev.target.checked;
+        annoncer("Modification impossible.", true);
+    }
+}
+
+// --- Alertes (V3) -----------------------------------------------------------
+
+const GENRES = { nouveau: "Nouvel appareil", resume: "Nouveaux appareils", absent: "Absent", retour: "De retour",
+                 ports: "Ports", test: "Test" };
+const ETATS = { envoyee: "envoyée", silence: "retenue (silence)", echec: "échec d'envoi", non_configure: "ntfy non configuré" };
+
+async function chargerAlertes() {
+    let a;
+    try { a = await api("/api/alertes"); } catch (e) { annoncer("Impossible de charger les alertes.", true); return; }
+    $("#ntfy-etat").innerHTML = a.ntfy_configure
+        ? `<span class="point point-enligne" aria-hidden="true"></span>Envoi vers <span class="mono">${esc(a.ntfy_cible)}</span>`
+        : `<span class="point point-horsligne" aria-hidden="true"></span>ntfy non configuré (variable NTFY_URL)`;
+    $("#alertes-silence").checked = a.silence;
+    $("#alertes-test").disabled = !a.ntfy_configure;
+    $("#alertes-regles").textContent =
+        `Un nouvel appareil du réseau Maison : une alerte par appareil et par 24 h, résumée au-delà de ${a.resume_au_dela} en un scan. ` +
+        `Un appareil surveillé : alerte après ${a.seuil_absences} scans rapides sans réponse, puis à son retour. ` +
+        `Un nouveau port ouvert : une alerte par appareil et par scan approfondi. Le cluster n'alerte jamais.`;
+    $("#liste-surveilles").innerHTML = a.surveilles.length ? a.surveilles.map((d) => `
+        <li class="ligne-liste">
+            ${pastille(d.is_online)}
+            <button class="ligne-liste-texte" type="button" data-fiche="${d.id}">
+                ${celluleNom(d)}
+                <span class="mono petit">${esc(d.ip_address || "—")} · ${d.is_online ? "en ligne" : `absent depuis ${esc(ilYa(d.last_seen))}`}</span>
+            </button>
+        </li>`).join("") : `<li class="vide">Aucun appareil surveillé. Cochez « À surveiller » dans une fiche.</li>`;
+    $("#liste-suggestions").innerHTML = a.suggestions.length ? a.suggestions.map((s) => `
+        <li class="ligne-liste">
+            <span class="ligne-liste-texte"><span class="tronque">${esc(s.nom)}</span><span class="mono petit">${esc(s.ip || "—")}</span></span>
+            <button class="btn btn-petit" type="button" data-surveiller="${s.id}">Surveiller</button>
+        </li>`).join("") : `<li class="vide">Rien à suggérer.</li>`;
+    $("#liste-notifications").innerHTML = a.notifications.length ? a.notifications.map((n) => `
+        <li class="notification">
+            <div class="notification-tete">
+                <span class="etiquette-genre genre-${esc(n.genre)}">${esc(GENRES[n.genre] || n.genre)}</span>
+                <span class="mono petit">${esc(dateHeure(n.envoyee_le))}</span>
+            </div>
+            <span class="notification-titre">${esc(n.titre)}</span>
+            <span class="secondaire petit notification-message">${esc(n.message || "")}</span>
+            <span class="petit ${n.etat === "envoyee" ? "discret" : "etat-retenu"}">${esc(ETATS[n.etat] || n.etat)}</span>
+        </li>`).join("") : `<li class="vide">Aucune alerte pour l'instant.</li>`;
+}
+
 // --- Fiche ----------------------------------------------------------------
 
 async function ouvrirFiche(id, { nommer = false } = {}) {
@@ -510,6 +607,11 @@ async function ouvrirFiche(id, { nommer = false } = {}) {
         ? `<ul class="ports">${ports.map((p) => `<li><span class="mono">${esc(p.port)}/${esc(p.protocol || "tcp")}</span><span class="secondaire">${esc([p.service, p.product, p.version].filter(Boolean).join(" ") || "—")}</span></li>`).join("")}</ul>`
         : `<p class="vide-court">Pas encore de scan approfondi pour cet appareil.</p>`;
     $("#fiche-archiver").textContent = d.archived ? "Désarchiver" : "Archiver";
+    const surveille = $("#fiche-surveille");
+    surveille.checked = !!d.surveille;
+    $("#fiche-surveille-etat").textContent = d.surveille && d.absences
+        ? `absent des ${d.absences} derniers scans rapides` : "";
+    chargerHistoriquePorts(d.id);
 
     $("#voile").hidden = false;
     $("#fiche").hidden = false;
@@ -637,6 +739,7 @@ async function chargerJournal() {
 function rafraichir() {
     if (etat.vue === "appareils") chargerAppareils();
     else if (etat.vue === "cluster") chargerCluster();
+    else if (etat.vue === "alertes") chargerAlertes();
     else if (etat.vue === "journal") chargerJournal();
     else chargerEnsemble();
     chargerComptes();
@@ -654,6 +757,13 @@ document.addEventListener("click", (ev) => {
     if (seg) { etat.filtreEtat = seg.dataset.etat; majSegments(); chargerAppareils(); return; }
     const noeud = ev.target.closest("[data-noeud]");
     if (noeud) { etat.noeud = noeud.dataset.noeud; afficherPods(); return; }
+    const surv = ev.target.closest("[data-surveiller]");
+    if (surv) {
+        api(`/api/devices/${surv.dataset.surveiller}`, { method: "PUT", body: JSON.stringify({ surveille: true }) })
+            .then(() => { annoncer("Appareil surveillé."); chargerAlertes(); })
+            .catch(() => annoncer("Modification impossible.", true));
+        return;
+    }
     const j = ev.target.closest("[data-journal]");
     if (j) { etat.journal = j.dataset.journal; chargerJournal(); }
 });
@@ -687,6 +797,18 @@ $("#voile").addEventListener("click", fermerFiche);
 $("#fiche-enregistrer").addEventListener("click", enregistrerFiche);
 $("#fiche-nom").addEventListener("keydown", (ev) => { if (ev.key === "Enter") enregistrerFiche(); });
 $("#fiche-archiver").addEventListener("click", archiverFiche);
+$("#fiche-surveille").addEventListener("change", basculerSurveillance);
+$("#alertes-silence").addEventListener("change", async (ev) => {
+    try {
+        await api("/api/alertes/silence", { method: "POST", body: JSON.stringify({ actif: ev.target.checked }) });
+        annoncer(ev.target.checked ? "Silence : les alertes sont consignées mais pas envoyées." : "Alertes réactivées.");
+    } catch (e) { ev.target.checked = !ev.target.checked; annoncer("Modification impossible.", true); }
+});
+$("#alertes-test").addEventListener("click", async () => {
+    try { await api("/api/alertes/test", { method: "POST" }); annoncer("Notification de test envoyée."); }
+    catch (e) { annoncer("Envoi impossible : ntfy ne répond pas.", true); }
+    chargerAlertes();
+});
 $("#fiche-scan").addEventListener("click", () => { if (etat.fiche) lancerScan("deep", etat.fiche.ip_address); });
 
 window.addEventListener("hashchange", afficherVue);

@@ -37,6 +37,13 @@ def _migrer():
     ajouts = {
         "archived": "ALTER TABLE devices ADD COLUMN archived BOOLEAN NOT NULL DEFAULT 0",
         "archived_at": "ALTER TABLE devices ADD COLUMN archived_at DATETIME",
+        "surveille": "ALTER TABLE devices ADD COLUMN surveille BOOLEAN NOT NULL DEFAULT 0",
+        "absences": "ALTER TABLE devices ADD COLUMN absences INTEGER NOT NULL DEFAULT 0",
+        "absence_signalee": "ALTER TABLE devices ADD COLUMN absence_signalee BOOLEAN NOT NULL DEFAULT 0",
+        "alerte_nouveau_le": "ALTER TABLE devices ADD COLUMN alerte_nouveau_le DATETIME",
+        "mdns_nom": "ALTER TABLE devices ADD COLUMN mdns_nom VARCHAR(255)",
+        "mdns_modele": "ALTER TABLE devices ADD COLUMN mdns_modele VARCHAR(255)",
+        "pihole_nom": "ALTER TABLE devices ADD COLUMN pihole_nom VARCHAR(255)",
     }
     with db.engine.begin() as con:
         for nom, sql in ajouts.items():

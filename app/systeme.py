@@ -69,7 +69,9 @@ def decrire(device) -> dict:
         m = _CONFIANCE.search(device.os_info)
         return {"systeme": _CONFIANCE.sub("", device.os_info).strip() or device.os_info,
                 "source": "nmap", "confiance": int(m.group(1)) if m else None}
-    systeme = deduire(device.vendor, device.mac_address, device.custom_name, device.hostname)
+    # V3 : le nom et le modèle annoncés en mDNS (« iPhone14,2 ») sont des indices de plus.
+    systeme = deduire(device.vendor, device.mac_address, device.custom_name, device.hostname,
+                      getattr(device, "mdns_nom", None), getattr(device, "mdns_modele", None))
     if systeme:
         return {"systeme": systeme, "source": "deduit", "confiance": None}
     return {"systeme": None, "source": None, "confiance": None}

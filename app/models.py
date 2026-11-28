@@ -28,6 +28,14 @@ class Device(db.Model):
     # réseau (last_seen > archived_at) réapparaît de lui-même, sans toucher au scanner.
     archived = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
     archived_at = db.Column(db.DateTime)
+    # V3 : surveillance et noms découverts
+    surveille = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    absences = db.Column(db.Integer, nullable=False, default=0, server_default="0")  # scans rapides manqués d'affilée
+    absence_signalee = db.Column(db.Boolean, nullable=False, default=False, server_default="0")
+    alerte_nouveau_le = db.Column(db.DateTime)  # anti-rafale : une alerte « nouvel appareil » par MAC et par 24 h
+    mdns_nom = db.Column(db.String(255))      # nom annoncé en mDNS (« iPhone de N »)
+    mdns_modele = db.Column(db.String(255))   # modèle annoncé (« MacBookPro18,1 »)
+    pihole_nom = db.Column(db.String(255))    # nom du client dans Pi-hole
 
     scans = db.relationship("ScanRecord", backref="device", lazy="dynamic")
 
@@ -51,6 +59,11 @@ class Device(db.Model):
             "notes": self.notes,
             "archived": bool(self.archived),
             "archived_at": self.archived_at.isoformat() if self.archived_at else None,
+            "surveille": bool(self.surveille),
+            "absences": self.absences or 0,
+            "mdns_nom": self.mdns_nom,
+            "mdns_modele": self.mdns_modele,
+            "pihole_nom": self.pihole_nom,
         }
 
 
@@ -75,6 +88,56 @@ class ScanRecord(db.Model):
             "scan_time": self.scan_time.isoformat() if self.scan_time else None,
             "scan_type": self.scan_type,
         }
+
+
+class PortEvent(db.Model):
+    """Historique des ports d'un appareil, relevé par les scans approfondis (V3)."""
+
+    __tablename__ = "port_events"
+
+    id = db.Column(db.Integer, primary_key=True)
+    device_id = db.Column(db.Integer, db.ForeignKey("devices.id"), nullable=False, index=True)
+    port = db.Column(db.Integer, nullable=False)
+    protocol = db.Column(db.String(8), default="tcp")
+    service = db.Column(db.String(100))
+    changement = db.Column(db.String(10), nullable=False)  # "initial", "ouvert", "ferme"
+    vu_le = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+
+    def to_dict(self):
+        return {
+            "port": self.port, "protocol": self.protocol, "service": self.service,
+            "changement": self.changement, "vu_le": self.vu_le.isoformat() if self.vu_le else None,
+        }
+
+
+class Notification(db.Model):
+    """Journal des alertes envoyées (ou retenues par le silence), pour la page Alertes (V3)."""
+
+    __tablename__ = "notifications"
+
+    id = db.Column(db.Integer, primary_key=True)
+    genre = db.Column(db.String(20), nullable=False, index=True)  # nouveau, resume, absent, retour, ports, test
+    titre = db.Column(db.String(255), nullable=False)
+    message = db.Column(db.Text)
+    device_id = db.Column(db.Integer, db.ForeignKey("devices.id"))
+    etat = db.Column(db.String(20), nullable=False)  # envoyee, silence, echec, non_configure
+    envoyee_le = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+
+    def to_dict(self):
+        return {
+            "id": self.id, "genre": self.genre, "titre": self.titre, "message": self.message,
+            "device_id": self.device_id, "etat": self.etat,
+            "envoyee_le": self.envoyee_le.isoformat() if self.envoyee_le else None,
+        }
+
+
+class Reglage(db.Model):
+    """Réglages modifiables depuis l'interface (clé, valeur texte)."""
+
+    __tablename__ = "reglages"
+
+    cle = db.Column(db.String(50), primary_key=True)
+    valeur = db.Column(db.String(255))
 
 
 class ScanEvent(db.Model):

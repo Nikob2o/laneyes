@@ -1,11 +1,11 @@
 import os
 from datetime import datetime, timedelta, timezone
 
-from flask import Blueprint, jsonify, render_template, request
-from sqlalchemy import and_, or_
+from flask import Blueprint, Response, current_app, jsonify, render_template, request
+from sqlalchemy import and_, func, or_
 
-from app import db, kube, reseaux, systeme
-from app.models import Device, ScanRecord, ScanEvent
+from app import alertes, db, kube, reseaux, systeme
+from app.models import Device, Notification, PortEvent, ScanRecord, ScanEvent
 from app.scanner import _get_local_info, quick_scan, deep_scan
 from config import Config
 
@@ -38,9 +38,10 @@ def _suggestions() -> dict:
 
 
 def _sans_nom(suggestions=None):
-    """À identifier : ni nom donné, ni nom suggéré par Kubernetes. Une adresse IPv6 seule
-    (fe80::, réseau « autre ») n'y compte pas : c'est une interface, pas un appareil à nommer."""
+    """À identifier : ni nom donné, ni nom suggéré (nœud k3s, mDNS, Pi-hole). Une adresse IPv6
+    seule (fe80::, réseau « autre ») n'y compte pas : c'est une interface, pas un appareil."""
     condition = and_(or_(Device.custom_name.is_(None), Device.custom_name == ""),
+                     Device.mdns_nom.is_(None), Device.pihole_nom.is_(None),
                      or_(Device.ip_address.is_(None), ~Device.ip_address.contains(":")))
     ips = list((suggestions if suggestions is not None else _suggestions()).keys())
     if ips:
@@ -55,6 +56,7 @@ def _dict(device, suggestions) -> dict:
     s = suggestions.get(device.ip_address)
     d["nom_suggere"] = s["nom"] if s else None
     d["nom_suggere_detail"] = s["detail"] if s else None
+    d["nom_affiche"], d["nom_source"] = alertes.nom_et_source(device, suggestions)
     sy = systeme.decrire(device)
     d["systeme"], d["systeme_source"], d["systeme_confiance"] = sy["systeme"], sy["source"], sy["confiance"]
     return d
@@ -210,6 +212,10 @@ def api_update_device(device_id):
         device.custom_name = (data["custom_name"] or "").strip() or None
     if "notes" in data:
         device.notes = data["notes"] or None
+    if "surveille" in data:
+        device.surveille = bool(data["surveille"])
+        if not device.surveille:
+            device.absences, device.absence_signalee = 0, False
 
     db.session.commit()
     return jsonify(device.to_dict())
@@ -408,3 +414,141 @@ def api_events_clear():
     ScanEvent.query.delete()
     db.session.commit()
     return jsonify({"status": "cleared"})
+
+
+# --- V3 : ports, alertes, présence, métriques -----------------------------------
+
+
+@main.route("/api/devices/<int:device_id>/ports")
+def api_device_ports(device_id):
+    """Historique des ports relevés par les scans approfondis (le plus récent d'abord)."""
+    db.get_or_404(Device, device_id)
+    evenements = (PortEvent.query.filter_by(device_id=device_id)
+                  .order_by(PortEvent.vu_le.desc(), PortEvent.port).limit(50).all())
+    return jsonify([e.to_dict() for e in evenements])
+
+
+def _suggestions_de_surveillance(suggestions):
+    """À proposer : les nœuds k3s, la box et le NAS, s'ils ne sont pas déjà surveillés."""
+    out = []
+    for d in Device.query.filter(_visible(), Device.surveille.is_(False)).all():
+        fabricant = (d.vendor or "").lower()
+        if d.ip_address in suggestions or any(m in fabricant for m in ("sagemcom", "qnap", "synology")):
+            out.append({"id": d.id, "nom": alertes.nom_et_source(d, suggestions)[0], "ip": d.ip_address})
+    return sorted(out, key=lambda x: x["nom"])
+
+
+@main.route("/api/alertes")
+def api_alertes():
+    cfg = current_app.config
+    suggestions = _suggestions()
+    surveilles = Device.query.filter(_visible(), Device.surveille.is_(True)).all()
+    return jsonify({
+        "ntfy_configure": bool(cfg.get("NTFY_URL")),
+        "ntfy_cible": f"{cfg.get('NTFY_URL', '').rstrip('/')}/{cfg.get('NTFY_TOPIC')}" if cfg.get("NTFY_URL") else None,
+        "silence": alertes.silence(),
+        "seuil_absences": cfg.get("ALERTE_ABSENCES", 3),
+        "resume_au_dela": cfg.get("ALERTE_RESUME_AU_DELA", 5),
+        "pihole_configure": bool(cfg.get("PIHOLE_URL") and cfg.get("PIHOLE_PASSWORD")),
+        "surveilles": [{**_dict(d, suggestions)} for d in surveilles],
+        "suggestions": _suggestions_de_surveillance(suggestions),
+        "notifications": [n.to_dict() for n in
+                          Notification.query.order_by(Notification.envoyee_le.desc()).limit(30).all()],
+    })
+
+
+@main.route("/api/alertes/silence", methods=["POST"])
+def api_alertes_silence():
+    alertes.regler_silence(bool((request.get_json(silent=True) or {}).get("actif")))
+    return jsonify({"silence": alertes.silence()})
+
+
+@main.route("/api/alertes/test", methods=["POST"])
+def api_alertes_test():
+    n = alertes.envoyer("test", "Laneyes : notification de test",
+                        "Si vous lisez ceci, les alertes arrivent bien.", forcer=True)
+    return jsonify(n.to_dict()), (200 if n.etat == "envoyee" else 503)
+
+
+def _presence(d, suggestions):
+    return {"nom": alertes.nom_et_source(d, suggestions)[0], "mac": d.mac_address, "ip": d.ip_address,
+            "en_ligne": bool(d.is_online), "vu_le": d.last_seen.isoformat() + "Z" if d.last_seen else None,
+            "surveille": bool(d.surveille)}
+
+
+@main.route("/api/presence")
+def api_presence():
+    """Pour Home Assistant : appareils surveillés ou nommés à la main."""
+    suggestions = _suggestions()
+    appareils = (Device.query.filter(_visible())
+                 .filter(or_(Device.surveille.is_(True),
+                             and_(Device.custom_name.isnot(None), Device.custom_name != "")))
+                 .order_by(Device.custom_name).all())
+    return jsonify([_presence(d, suggestions) for d in appareils])
+
+
+@main.route("/api/presence/<mac>")
+def api_presence_mac(mac):
+    # Insensible à la casse : le scanner écrit en majuscules, Home Assistant peut écrire en minuscules.
+    d = Device.query.filter(func.upper(Device.mac_address) == mac.upper().replace("-", ":")).first()
+    if d is None:
+        return jsonify({"erreur": "appareil inconnu"}), 404
+    return jsonify(_presence(d, _suggestions()))
+
+
+def _echapper_label(texte):
+    return (texte or "").replace("\\", "\\\\").replace("\n", " ").replace('"', '\\"')
+
+
+@main.route("/metrics")
+def metrics():
+    """Format texte Prometheus. Faible cardinalité : aucun label par appareil, sauf pour les
+    appareils surveillés (label nom)."""
+    maintenant = _maintenant()
+    suggestions = _suggestions()
+    visibles = Device.query.filter(_visible()).all()
+    par_reseau = {}
+    for d in visibles:
+        r = reseaux.classer(d.ip_address)
+        total, en_ligne = par_reseau.get(r, (0, 0))
+        par_reseau[r] = (total + 1, en_ligne + (1 if d.is_online else 0))
+    lignes = [
+        "# HELP laneyes_appareils_total Appareils connus (visibles), par réseau.",
+        "# TYPE laneyes_appareils_total gauge",
+    ]
+    for r in ("maison", "autre"):
+        lignes.append(f'laneyes_appareils_total{{reseau="{r}"}} {par_reseau.get(r, (0, 0))[0]}')
+    lignes += ["# HELP laneyes_appareils_en_ligne Appareils en ligne au dernier scan, par réseau.",
+               "# TYPE laneyes_appareils_en_ligne gauge"]
+    for r in ("maison", "autre"):
+        lignes.append(f'laneyes_appareils_en_ligne{{reseau="{r}"}} {par_reseau.get(r, (0, 0))[1]}')
+    nouveaux = Device.query.filter(_visible(), Device.first_seen >= maintenant - timedelta(hours=24)).count()
+    lignes += ["# HELP laneyes_nouveaux_24h Appareils apparus dans les dernières 24 h.",
+               "# TYPE laneyes_nouveaux_24h gauge", f"laneyes_nouveaux_24h {nouveaux}",
+               "# HELP laneyes_a_identifier Appareils sans nom (ni donné, ni suggéré).",
+               "# TYPE laneyes_a_identifier gauge",
+               f"laneyes_a_identifier {Device.query.filter(_visible(), _sans_nom(suggestions)).count()}"]
+    surveilles = [d for d in visibles if d.surveille]
+    lignes += ["# HELP laneyes_surveilles_absents Appareils surveillés signalés absents.",
+               "# TYPE laneyes_surveilles_absents gauge",
+               f"laneyes_surveilles_absents {sum(1 for d in surveilles if d.absence_signalee)}",
+               "# HELP laneyes_surveille_en_ligne Appareil surveillé en ligne (1) ou non (0).",
+               "# TYPE laneyes_surveille_en_ligne gauge"]
+    for d in sorted(surveilles, key=lambda x: x.id):
+        nom = _echapper_label(alertes.nom_et_source(d, suggestions)[0])
+        lignes.append(f'laneyes_surveille_en_ligne{{nom="{nom}"}} {1 if d.is_online else 0}')
+    lignes += ["# HELP laneyes_dernier_scan_succes Dernier scan réussi (1) ou en échec (0), par type.",
+               "# TYPE laneyes_dernier_scan_succes gauge",
+               "# HELP laneyes_dernier_scan_duree_secondes Durée du dernier scan, par type.",
+               "# TYPE laneyes_dernier_scan_duree_secondes gauge",
+               "# HELP laneyes_dernier_scan_horodatage_secondes Début du dernier scan (epoch), par type.",
+               "# TYPE laneyes_dernier_scan_horodatage_secondes gauge"]
+    for type_ in ("quick", "deep"):
+        ev = ScanEvent.query.filter_by(scan_type=type_).order_by(ScanEvent.started_at.desc()).first()
+        if ev is None:
+            continue
+        debut = ev.started_at.replace(tzinfo=timezone.utc).timestamp()
+        lignes += [f'laneyes_dernier_scan_succes{{type="{type_}"}} {0 if ev.status == "failed" else 1}',
+                   f'laneyes_dernier_scan_duree_secondes{{type="{type_}"}} {(ev.duration_ms or 0) / 1000:.3f}',
+                   f'laneyes_dernier_scan_horodatage_secondes{{type="{type_}"}} {debut:.0f}']
+    return Response("\n".join(lignes) + "\n", mimetype="text/plain; version=0.0.4")

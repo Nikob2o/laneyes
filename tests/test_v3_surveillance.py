@@ -1,0 +1,237 @@
+"""V3 (28/11/2026) : alertes ntfy, surveillance, noms mDNS et Pi-hole, ports, /metrics, présence."""
+import json
+import struct
+from datetime import timedelta
+
+import pytest
+
+from conftest import maintenant
+
+
+@pytest.fixture
+def ntfy(app, monkeypatch):
+    """ntfy configuré ; les envois sont capturés au lieu de partir sur le réseau."""
+    from app import alertes
+    app.config.update(NTFY_URL="http://ntfy.test", NTFY_TOPIC="laneyes", PUBLIC_URL="https://laneyes.test")
+    envois = []
+    monkeypatch.setattr(alertes, "_poster", lambda titre, message, tags, priorite, clic:
+                        envois.append({"titre": titre, "message": message, "clic": clic}))
+    return envois
+
+
+def _apres(app, nouveaux=(), vus=()):
+    from app import alertes
+    with app.app_context():
+        return alertes.apres_scan_rapide(list(nouveaux), set(vus))
+
+
+def test_nouvel_appareil_une_alerte_par_mac_et_par_24h(app, ajouter, ntfy):
+    i = ajouter("AA:00:00:00:00:02", "10.9.8.2", hostname="esp32-cuisine", vendor="Espressif")
+    _apres(app, [i], ["AA:00:00:00:00:02"])
+    assert [e["titre"] for e in ntfy] == ["Nouvel appareil : esp32-cuisine"]
+    assert "IP 10.9.8.2 · MAC AA:00:00:00:00:02 · Espressif" == ntfy[0]["message"]
+    assert ntfy[0]["clic"] == f"https://laneyes.test/#/appareil/{i}"
+    _apres(app, [i], ["AA:00:00:00:00:02"])           # même MAC, moins de 24 h : rien
+    assert len(ntfy) == 1
+    from app import db
+    from app.models import Device
+    with app.app_context():
+        db.session.get(Device, i).alerte_nouveau_le = maintenant() - timedelta(hours=25)
+        db.session.commit()
+    _apres(app, [i], ["AA:00:00:00:00:02"])
+    assert len(ntfy) == 2
+
+
+def test_resume_au_dela_de_cinq(app, ajouter, ntfy):
+    ids = [ajouter(f"AA:00:00:00:01:{k:02X}", f"10.9.8.{20 + k}") for k in range(7)]
+    _apres(app, ids, [])
+    assert len(ntfy) == 1 and ntfy[0]["titre"] == "7 nouveaux appareils sur le réseau"
+    assert ntfy[0]["message"].count("\n") == 6
+
+
+def test_jamais_d_alerte_pour_le_cluster(app, ajouter, ntfy):
+    pod = ajouter("AA:00:00:00:00:42", "10.42.1.206")
+    autre = ajouter("AA:00:00:00:00:43", "fe80::1")
+    _apres(app, [pod, autre], [])
+    assert ntfy == []
+
+
+def test_surveille_absent_apres_n_scans_puis_retour(app, ajouter, ntfy, client):
+    i = ajouter("AA:00:00:00:00:18", "10.9.8.18", nom="NAS")
+    client.put(f"/api/devices/{i}", json={"surveille": True})
+    autre = "AA:00:00:00:00:01"
+    _apres(app, [], [autre])
+    _apres(app, [], [autre])
+    assert ntfy == []                                    # 2 absences : pas encore
+    _apres(app, [], [autre])
+    assert [e["titre"] for e in ntfy] == ["NAS ne répond plus"]
+    _apres(app, [], [autre])
+    assert len(ntfy) == 1                                # une seule alerte d'absence
+    _apres(app, [], [autre, "AA:00:00:00:00:18"])
+    assert ntfy[-1]["titre"] == "NAS est de retour" and "4 scans" in ntfy[-1]["message"]
+
+
+def test_un_scan_aveugle_ne_compte_pas_comme_une_absence(app, ajouter, ntfy, client):
+    i = ajouter("AA:00:00:00:00:18", "10.9.8.18", nom="NAS")
+    client.put(f"/api/devices/{i}", json={"surveille": True})
+    for _ in range(5):
+        _apres(app, [], [])                              # le scan n'a vu personne : panne, pas absence
+    assert ntfy == [] and client.get(f"/api/devices/{i}").get_json()["absences"] == 0
+
+
+def test_silence_consigne_sans_envoyer(app, ajouter, ntfy, client):
+    client.post("/api/alertes/silence", json={"actif": True})
+    i = ajouter("AA:00:00:00:00:02", "10.9.8.2")
+    _apres(app, [i], [])
+    assert ntfy == []
+    a = client.get("/api/alertes").get_json()
+    assert a["silence"] and a["notifications"][0]["etat"] == "silence"
+    assert client.post("/api/alertes/test").status_code == 200 and len(ntfy) == 1   # le test passe outre
+
+
+def test_sans_ntfy_rien_ne_part_et_rien_ne_casse(app, ajouter, client):
+    i = ajouter("AA:00:00:00:00:02", "10.9.8.2")
+    _apres(app, [i], [])
+    assert client.get("/api/alertes").get_json()["notifications"][0]["etat"] == "non_configure"
+    assert client.post("/api/alertes/test").status_code == 503
+
+
+def test_priorite_des_noms(app, ajouter, client, monkeypatch):
+    from app import alertes, kube
+    monkeypatch.setattr(kube, "instantane", lambda: {"disponible": False})
+    d = ajouter("AA:00:00:00:00:30", "10.9.8.30", hostname="dns.lan", vendor="Apple, Inc.",
+                mdns_nom="iPhone de Léa", pihole_nom="iphone-lea")
+    v = client.get(f"/api/devices/{d}").get_json()
+    assert (v["nom_affiche"], v["nom_source"]) == ("iPhone de Léa", "mdns")
+    from app.models import Device
+    with app.app_context():
+        from app import db
+        dev = db.session.get(Device, d)
+        suggestions = {"10.9.8.30": {"nom": "rpi4-worker", "detail": "nœud k3s"}}
+        assert alertes.nom_et_source(dev, suggestions) == ("rpi4-worker", "k3s")
+        dev.mdns_nom = None
+        assert alertes.nom_et_source(dev) == ("iphone-lea", "pihole")
+        dev.pihole_nom = None
+        assert alertes.nom_et_source(dev) == ("dns.lan", "dns")
+        dev.hostname = None
+        assert alertes.nom_et_source(dev) == ("Apple, Inc. · inconnu", "fabricant")
+        dev.custom_name = "Téléphone de Léa"
+        assert alertes.nom_et_source(dev, suggestions) == ("Téléphone de Léa", "main")
+    # Un nom mDNS ou Pi-hole suffit : l'appareil n'est plus « à identifier ».
+    assert client.get("/api/devices?a_identifier=1").get_json() == []
+
+
+def test_modele_mdns_alimente_le_systeme(client, ajouter):
+    i = ajouter("3A:00:00:00:00:40", "10.9.8.40", mdns_nom="Salon", mdns_modele="MacBookPro18,1")
+    v = client.get(f"/api/devices/{i}").get_json()
+    assert (v["systeme"], v["systeme_source"]) == ("macOS", "deduit")
+
+
+def test_ports_initial_sans_alerte_puis_nouveau_port(app, ajouter, ntfy, client):
+    from app import alertes, db
+    from app.models import Device
+    i = ajouter("AA:00:00:00:00:18", "10.9.8.18", nom="NAS")
+    p22 = json.dumps([{"port": 22, "protocol": "tcp", "state": "open", "service": "ssh"}])
+    p22_80 = json.dumps([{"port": 22, "protocol": "tcp", "state": "open", "service": "ssh"},
+                         {"port": 80, "protocol": "tcp", "state": "open", "service": "http"}])
+    with app.app_context():
+        d = db.session.get(Device, i)
+        assert alertes.comparer_ports(d, None, p22, maintenant()) == []          # relevé initial
+        ouverts = alertes.comparer_ports(d, p22, p22_80, maintenant() + timedelta(seconds=1))
+        assert ouverts == [(80, "tcp", "http")]
+        alertes.alerter_ports(d, ouverts)
+        alertes.comparer_ports(d, p22_80, p22, maintenant() + timedelta(seconds=2))
+        db.session.commit()
+    assert ntfy[-1]["titre"] == "Nouveau port ouvert sur NAS" and "80/tcp (http)" in ntfy[-1]["message"]
+    h = client.get(f"/api/devices/{i}/ports").get_json()
+    assert [(e["port"], e["changement"]) for e in h] == [(80, "ferme"), (80, "ouvert"), (22, "initial")]
+
+
+def test_pas_d_alerte_de_ports_hors_maison(app, ajouter, ntfy):
+    from app import alertes, db
+    from app.models import Device
+    i = ajouter("AA:00:00:00:00:44", "192.0.2.4")
+    with app.app_context():
+        assert alertes.alerter_ports(db.session.get(Device, i), [(80, "tcp", "http")]) is None
+    assert ntfy == []
+
+
+def test_metrics(client, app, ajouter):
+    ajouter("AA:00:00:00:00:01", "10.9.8.1", nom="Box")
+    s = ajouter("AA:00:00:00:00:18", "10.9.8.18", nom='NAS "principal"', en_ligne=False, vu_il_y_a=1)
+    ajouter("AA:00:00:00:00:02", "10.9.8.2", apparu_il_y_a=0.5)
+    ajouter("AA:00:00:00:00:42", "10.42.1.9")                       # cluster : jamais compté
+    client.put(f"/api/devices/{s}", json={"surveille": True})
+    r = client.get("/metrics")
+    assert r.status_code == 200 and r.mimetype == "text/plain"
+    t = r.get_data(as_text=True)
+    assert 'laneyes_appareils_total{reseau="maison"} 3' in t
+    assert 'laneyes_appareils_en_ligne{reseau="maison"} 2' in t
+    assert "laneyes_nouveaux_24h 1" in t and "laneyes_a_identifier 1" in t
+    assert 'laneyes_surveille_en_ligne{nom="NAS \\"principal\\""} 0' in t
+    assert "10.9.8.1" not in t                                     # pas de label par appareil non surveillé
+
+
+def test_presence_pour_home_assistant(client, ajouter):
+    ajouter("AA:00:00:00:00:01", "10.9.8.1", nom="Téléphone de Léa")
+    ajouter("AA:00:00:00:00:02", "10.9.8.2")                       # ni nommé ni surveillé
+    s = ajouter("AA:00:00:00:00:03", "10.9.8.3", en_ligne=False, vu_il_y_a=1)
+    client.put(f"/api/devices/{s}", json={"surveille": True})
+    p = client.get("/api/presence").get_json()
+    assert {x["mac"] for x in p} == {"AA:00:00:00:00:01", "AA:00:00:00:00:03"}
+    un = client.get("/api/presence/aa-00-00-00-00-01").get_json()
+    assert un["nom"] == "Téléphone de Léa" and un["en_ligne"] is True and un["vu_le"].endswith("Z")
+    assert client.get("/api/presence/00:00:00:00:00:00").status_code == 404
+
+
+def _nom(n):
+    return b"".join(bytes([len(p.encode())]) + p.encode() for p in n.split(".")) + b"\x00"
+
+
+def test_analyse_mdns_avec_compression():
+    """Une réponse comme celle d'un iPhone : PTR, puis TXT _device-info, noms compressés."""
+    from app.noms import T_PTR, T_TXT, analyser, resumer
+    entete = struct.pack("!HHHHHH", 0x1234, 0x8400, 0, 2, 0, 0)
+    q_nom = _nom("_companion-link._tcp.local")
+    pos_service = len(entete)
+    etiquette = "iPhone de Léa".encode()
+    instance = bytes([len(etiquette)]) + etiquette + struct.pack("!H", 0xC000 | pos_service)
+    ptr = q_nom + struct.pack("!HHIH", T_PTR, 1, 120, len(instance)) + instance
+    txt_nom = _nom("iPhone de Léa._device-info._tcp.local")
+    txt = b"".join(bytes([len(x)]) + x for x in (b"model=iPhone14,2", b"osxvers=0"))
+    txt_rr = txt_nom + struct.pack("!HHIH", T_TXT, 1, 120, len(txt)) + txt
+    enr = analyser(entete + ptr + txt_rr)
+    assert enr[0] == {"nom": "_companion-link._tcp.local", "type": T_PTR,
+                      "donnees": "iPhone de Léa._companion-link._tcp.local"}
+    assert enr[1]["donnees"]["model"] == "iPhone14,2"
+    r = resumer([("10.9.8.165", enr)])["10.9.8.165"]
+    assert (r["nom"], r["modele"]) == ("iPhone de Léa", "iPhone14,2")
+    with pytest.raises((ValueError, struct.error)):
+        analyser(entete + q_nom[:5])                                   # tronqué : rejeté, pas de plantage
+
+
+def test_rafraichir_les_noms(app, ajouter, monkeypatch):
+    from app import noms
+    from app.models import Device
+    i = ajouter("3A:00:00:00:01:65", "10.9.8.165")
+    j = ajouter("B4:00:00:00:00:13", "10.9.8.13", mdns_nom="Ancien nom")
+    monkeypatch.setattr(noms, "sonder_mdns", lambda s: {"10.9.8.165": {"nom": "iPhone de Léa", "modele": "iPhone14,2"}})
+    appels = []
+
+    def faux_pihole(url, methode, chemin, sid=None, corps=None):
+        appels.append((methode, chemin))
+        if chemin == "/api/auth" and methode == "POST":
+            return {"session": {"sid": "abc", "valid": True}}
+        if chemin.startswith("/api/network/devices"):
+            return {"devices": [{"hwaddr": "b4:00:00:00:00:13", "ips": [{"ip": "10.9.8.13", "name": "nas.lan"}]}]}
+        return {}
+    monkeypatch.setattr(noms, "_pihole", faux_pihole)
+    app.config.update(PIHOLE_URL="http://pihole.test", PIHOLE_PASSWORD="secret", MDNS_SECONDES=1)
+    monkeypatch.setattr(noms, "_dernier_pihole", 0.0)
+    with app.app_context():
+        assert noms.rafraichir(maintenant=10_000.0) == {"mdns": 1, "pihole": 1}
+        from app import db
+        a, b = db.session.get(Device, i), db.session.get(Device, j)
+        assert (a.mdns_nom, a.mdns_modele) == ("iPhone de Léa", "iPhone14,2")
+        assert b.mdns_nom == "Ancien nom" and b.pihole_nom == "nas.lan"      # muet en mDNS : nom gardé
+    assert ("DELETE", "/api/auth") in appels                                 # session Pi-hole refermée

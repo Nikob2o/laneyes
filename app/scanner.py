@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -189,6 +190,7 @@ def _quick_scan_impl(network_cidr: str) -> dict:
     new_devices = 0
     updated_devices = 0
     devices_found = []
+    nouveaux = []
 
     for host in hosts:
         mac = host["mac"]
@@ -211,6 +213,7 @@ def _quick_scan_impl(network_cidr: str) -> dict:
             )
             db.session.add(device)
             new_devices += 1
+            nouveaux.append(device)
         else:
             device.ip_address = ip
             device.last_seen = scan_time
@@ -248,6 +251,8 @@ def _quick_scan_impl(network_cidr: str) -> dict:
         "new_devices": new_devices,
         "updated_devices": updated_devices,
         "cluster_ignored": ignores,
+        "new_ids": [d.id for d in nouveaux],
+        "seen_macs": sorted(seen_macs),
         "devices": [d.to_dict() for d in devices_found],
     }
 
@@ -305,6 +310,7 @@ def _deep_scan_impl(network_cidr: str, target_ip: str | None = None) -> dict:
     target = target_ip or network_cidr
 
     devices_updated = []
+    ports_ouverts = []  # (appareil, ports nouvellement ouverts) : alertes après l'écriture
 
     for host in _run_deep_worker(target):
         ip = host["ip"]
@@ -322,7 +328,12 @@ def _deep_scan_impl(network_cidr: str, target_ip: str | None = None) -> dict:
         if host["os_info"]:
             device.os_info = host["os_info"]
         if host["ports"]:
-            device.open_ports = json.dumps(host["ports"])
+            from app.alertes import comparer_ports
+            nouveaux_ports = json.dumps(host["ports"])
+            ouverts = comparer_ports(device, device.open_ports, nouveaux_ports, scan_time)
+            if ouverts:
+                ports_ouverts.append((device, ouverts))
+            device.open_ports = nouveaux_ports
 
         device.last_seen = scan_time
         device.is_online = True
@@ -337,6 +348,14 @@ def _deep_scan_impl(network_cidr: str, target_ip: str | None = None) -> dict:
         devices_updated.append(device)
 
     db.session.commit()
+
+    from app.alertes import alerter_ports
+    for device, ouverts in ports_ouverts:
+        try:
+            alerter_ports(device, ouverts)
+        except Exception as e:
+            db.session.rollback()
+            logging.getLogger(__name__).warning("Alerte de ports : %s", e)
 
     return {
         "scan_time": scan_time.isoformat(),
@@ -367,12 +386,28 @@ def quick_scan(network_cidr: str) -> dict:
             new_devices=result["new_devices"],
         )
         result["event_id"] = event.id
-        return result
     except Exception as e:
         db.session.rollback()
         err_msg = f"{type(e).__name__}: {e}\n{traceback.format_exc()}"
         _record_event("quick", network_cidr, started_at, "failed", err_msg)
         raise
+    _apres_scan_rapide(result)
+    return result
+
+
+def _apres_scan_rapide(result):
+    """V3 : noms mDNS et Pi-hole, puis alertes. Rien ici ne fait échouer le scan."""
+    from app import alertes, noms
+    try:
+        noms.rafraichir()
+    except Exception as e:
+        db.session.rollback()
+        logging.getLogger(__name__).warning("Noms mDNS / Pi-hole : %s", e)
+    try:
+        alertes.apres_scan_rapide(result.get("new_ids", []), set(result.get("seen_macs", [])))
+    except Exception as e:
+        db.session.rollback()
+        logging.getLogger(__name__).warning("Alertes du scan rapide : %s", e)
 
 
 def deep_scan(network_cidr: str, target_ip: str | None = None) -> dict:
