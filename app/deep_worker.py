@@ -13,6 +13,9 @@ import sys
 
 import nmap
 
+# Lancé par son chemin : le dossier app/ est sur sys.path, systeme.py n'importe ni Flask ni la base.
+from systeme import nmap_fiable
+
 
 def _volunteer_for_oom_killer():
     # Highest OOM score: if the pod runs out of memory during the scan, the
@@ -37,9 +40,12 @@ def scan(target: str) -> list[dict]:
     for host in nm.all_hosts():
         addr = nm[host].get("addresses", {})
 
+        # Sans un port ouvert ET un port fermé, nmap -O devine (un iPhone devenait « Windows
+        # 10 - 11 (100%) ») : ce résultat n'est pas gardé.
         os_info = ""
         os_matches = nm[host].get("osmatch", [])
-        if os_matches:
+        fiable = nmap_fiable(nm[host].get("portused"))
+        if os_matches and fiable:
             best = os_matches[0]
             os_info = f"{best.get('name', '')} ({best.get('accuracy', '')}%)"
 
@@ -59,6 +65,7 @@ def scan(target: str) -> list[dict]:
             "ip": addr.get("ipv4", host),
             "mac": addr.get("mac", "").upper(),
             "os_info": os_info,
+            "os_ecarte": bool(os_matches) and not fiable,
             "ports": ports,
         })
     return hosts

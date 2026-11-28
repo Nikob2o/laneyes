@@ -123,6 +123,7 @@ def _discover_hosts(network_cidr: str) -> list[dict]:
     Returns deduplicated list of {ip, mac} dicts.
     """
     seen = {}  # mac -> {ip, mac}
+    ipv6 = {}  # mac -> {ip, mac} : une adresse IPv6 ne sert que si la MAC n'a pas d'IPv4
 
     # Method 1: combined ARP + ICMP + TCP probes in a single nmap invocation
     # (was previously two separate scans, which doubled RAM/CPU on small nodes)
@@ -150,7 +151,11 @@ def _discover_hosts(network_cidr: str) -> list[dict]:
                 if mac_idx < len(parts):
                     mac = parts[mac_idx].upper()
                     state = parts[-1]
-                    if state != "FAILED" and mac not in seen:
+                    if state == "FAILED" or mac in seen:
+                        continue
+                    if ":" in ip:
+                        ipv6.setdefault(mac, {"ip": ip, "mac": mac})
+                    else:
                         seen[mac] = {"ip": ip, "mac": mac}
     except Exception:
         pass
@@ -159,6 +164,12 @@ def _discover_hosts(network_cidr: str) -> list[dict]:
     local = _get_local_info()
     if local and local["mac"] not in seen:
         seen[local["mac"]] = local
+
+    # V2.1 : pour une même MAC, l'IPv4 passe devant l'IPv6 de lien local (fe80::). Avant, la
+    # première adresse lue gagnait : rpi4-worker était enregistré sous son fe80, pas son .50.
+    for mac, hote in ipv6.items():
+        if mac not in seen:
+            seen[mac] = hote
 
     return list(seen.values())
 

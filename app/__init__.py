@@ -43,6 +43,35 @@ def _migrer():
             if nom not in colonnes:
                 con.execute(text(sql))
                 logger.info("Migration : colonne devices.%s ajoutée", nom)
+        con.execute(text("CREATE TABLE IF NOT EXISTS migrations (nom VARCHAR(80) PRIMARY KEY, faite_le DATETIME)"))
+    _migration_unique("os-nmap-peu-fiable-2026-11", _retirer_os_peu_fiable)
+
+
+def _migration_unique(nom, fonction):
+    """Une migration de données, une seule fois (table migrations)."""
+    from sqlalchemy import text
+
+    with db.engine.begin() as con:
+        if con.execute(text("SELECT 1 FROM migrations WHERE nom = :n"), {"n": nom}).first():
+            return
+        n = fonction(con)
+        con.execute(text("INSERT INTO migrations (nom, faite_le) VALUES (:n, CURRENT_TIMESTAMP)"), {"n": nom})
+        logger.info("Migration %s : %s ligne(s)", nom, n)
+
+
+def _retirer_os_peu_fiable(con) -> int:
+    """V2.1 : les systèmes enregistrés avant la condition de fiabilité de nmap. Sans vrai port
+    ouvert connu (un tcpwrapped ne compte pas), nmap n'avait pas de base : on efface, et la
+    fiche affiche le système déduit du nom et du fabricant quand il y en a un."""
+    from sqlalchemy import text
+
+    from app.systeme import ports_suffisants
+
+    lignes = con.execute(text("SELECT id, open_ports FROM devices WHERE os_info IS NOT NULL AND os_info != ''"))
+    a_effacer = [i for i, ports in lignes if not ports_suffisants(ports)]
+    for i in a_effacer:
+        con.execute(text("UPDATE devices SET os_info = NULL WHERE id = :i"), {"i": i})
+    return len(a_effacer)
 
 
 def _start_scheduler(app):

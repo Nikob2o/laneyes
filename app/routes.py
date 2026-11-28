@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, jsonify, render_template, request
 from sqlalchemy import and_, or_
 
-from app import db, kube, reseaux
+from app import db, kube, reseaux, systeme
 from app.models import Device, ScanRecord, ScanEvent
 from app.scanner import _get_local_info, quick_scan, deep_scan
 from config import Config
@@ -38,8 +38,10 @@ def _suggestions() -> dict:
 
 
 def _sans_nom(suggestions=None):
-    """À identifier : ni nom donné, ni nom suggéré par Kubernetes."""
-    condition = or_(Device.custom_name.is_(None), Device.custom_name == "")
+    """À identifier : ni nom donné, ni nom suggéré par Kubernetes. Une adresse IPv6 seule
+    (fe80::, réseau « autre ») n'y compte pas : c'est une interface, pas un appareil à nommer."""
+    condition = and_(or_(Device.custom_name.is_(None), Device.custom_name == ""),
+                     or_(Device.ip_address.is_(None), ~Device.ip_address.contains(":")))
     ips = list((suggestions if suggestions is not None else _suggestions()).keys())
     if ips:
         condition = and_(condition, or_(Device.ip_address.is_(None), Device.ip_address.notin_(ips)))
@@ -53,6 +55,8 @@ def _dict(device, suggestions) -> dict:
     s = suggestions.get(device.ip_address)
     d["nom_suggere"] = s["nom"] if s else None
     d["nom_suggere_detail"] = s["detail"] if s else None
+    sy = systeme.decrire(device)
+    d["systeme"], d["systeme_source"], d["systeme_confiance"] = sy["systeme"], sy["source"], sy["confiance"]
     return d
 
 

@@ -110,6 +110,21 @@ function systeme(os) {
     return "Autre";
 }
 
+// Système : nmap seulement quand sa détection est fiable (V2.1), sinon une déduction par le
+// nom et le fabricant, sans pourcentage. La source est toujours dite dans la fiche.
+function systemeCourt(d) {
+    if (d.systeme_source === "nmap") return systeme(d.systeme);
+    return d.systeme || "Inconnu";
+}
+
+function systemeLong(d) {
+    if (d.systeme_source === "nmap") {
+        return `${d.systeme} · nmap${d.systeme_confiance != null ? ` (${d.systeme_confiance} %)` : ""}`;
+    }
+    if (d.systeme_source === "deduit") return `${d.systeme} · déduit du nom et du fabricant`;
+    return "Inconnu · lancer un scan approfondi";
+}
+
 function estIdentifie(d) {
     return !!(d.custom_name || d.nom_suggere);
 }
@@ -377,7 +392,7 @@ async function chargerAppareils() {
             <td class="mono">${esc(d.ip_address || "—")}</td>
             <td class="mono discret">${esc(d.mac_address)}</td>
             <td class="secondaire tronque">${esc(fabricant(d))}</td>
-            <td class="secondaire">${esc(systeme(d.os_info))}</td>
+            <td class="secondaire">${esc(systemeCourt(d))}</td>
             <td class="mono discret">${esc(ilYa(d.last_seen))}</td>
             <td class="cellule-action">${estIdentifie(d) ? "" : `<button class="btn btn-petit" type="button" data-nommer="${d.id}">Nommer</button>`}</td>
         </tr>`).join("") : `<tr><td colspan="7" class="vide">${etat.recherche ? "Aucun appareil ne correspond à cette recherche." : "Aucun appareil dans ce filtre."}</td></tr>`;
@@ -475,7 +490,7 @@ async function ouvrirFiche(id, { nommer = false } = {}) {
         ...(d.nom_suggere ? [["Nom suggéré", `${d.nom_suggere} · ${d.nom_suggere_detail}`, false]] : []),
         ["Nom d'hôte", d.hostname || "—", false],
         ["Fabricant", fabricant(d), false],
-        ["Système", d.os_info || "Inconnu · lancer un scan approfondi", false],
+        ["Système", systemeLong(d), false],
         ["Vu la 1re fois", dateHeure(d.first_seen), true],
         ["Vu la dernière", ilYaPhrase(d.last_seen), true],
     ];
