@@ -6,6 +6,8 @@ const etat = {
     vue: "ensemble",
     filtreEtat: "online",
     aIdentifier: false,
+    reseau: null,         // "maison" : la vue Appareils restreinte au LAN
+    noeud: "tous",        // filtre de la liste des pods
     recherche: "",
     journal: "tous",
     fiche: null,          // appareil ouvert dans le panneau
@@ -87,8 +89,10 @@ function fabricant(d) {
     return macPrivee(d.mac_address) ? "MAC privée" : "Inconnu";
 }
 
+// Le nom donné à la main passe toujours devant le nom suggéré par Kubernetes.
 function nomAffiche(d) {
     if (d.custom_name) return d.custom_name;
+    if (d.nom_suggere) return d.nom_suggere;
     if (d.hostname) return d.hostname;
     if (d.vendor) return `${d.vendor} · inconnu`;
     return "Appareil inconnu";
@@ -104,6 +108,22 @@ function systeme(os) {
     if (/linux|ubuntu|debian|raspbian/.test(s)) return "Linux";
     if (/bsd/.test(s)) return "BSD";
     return "Autre";
+}
+
+function estIdentifie(d) {
+    return !!(d.custom_name || d.nom_suggere);
+}
+
+// Nom + badge « k3s » quand le nom vient de l'API Kubernetes.
+function celluleNom(d) {
+    const badge = !d.custom_name && d.nom_suggere ? `<span class="badge-k3s" title="Nom suggéré par l'API Kubernetes">k3s</span>` : "";
+    return `<span class="nom-ligne"><span class="${estIdentifie(d) ? "" : "sans-nom"} tronque">${esc(nomAffiche(d))}</span>${badge}</span>`;
+}
+
+function sousTitre(d) {
+    if (!d.custom_name && d.nom_suggere) return d.nom_suggere_detail || "nœud k3s";
+    if (d.custom_name && d.hostname) return d.hostname;
+    return d.nom_suggere && d.custom_name ? `nœud k3s ${d.nom_suggere}` : "—";
 }
 
 function pastille(enLigne) {
@@ -126,6 +146,8 @@ function lireAncre() {
     const ancre = location.hash.replace(/^#\/?/, "");
     if (ancre === "appareils") return { vue: "appareils", aIdentifier: false };
     if (ancre === "a-identifier") return { vue: "appareils", aIdentifier: true };
+    if (ancre === "maison") return { vue: "appareils", aIdentifier: false, reseau: "maison" };
+    if (ancre === "cluster") return { vue: "cluster" };
     if (ancre === "journal") return { vue: "journal" };
     return { vue: "ensemble" };
 }
@@ -134,20 +156,24 @@ function afficherVue() {
     const cible = lireAncre();
     etat.vue = cible.vue;
     $$(".vue").forEach((v) => { v.hidden = true; });
-    $$(".nav a").forEach((a) => a.removeAttribute("aria-current"));
+    $$(".nav a, .reseaux a").forEach((a) => a.removeAttribute("aria-current"));
     const nav = location.hash.replace(/^#\/?/, "") || "ensemble";
-    const lien = $(`.nav a[data-vue="${nav === "" ? "ensemble" : nav}"]`) || $('.nav a[data-vue="ensemble"]');
+    const lien = $(`[data-vue="${nav === "" ? "ensemble" : nav}"]`) || $('.nav a[data-vue="ensemble"]');
     lien.setAttribute("aria-current", "page");
 
     if (cible.vue === "appareils") {
         etat.aIdentifier = cible.aIdentifier;
+        etat.reseau = cible.reseau || null;
         // « Appareils » s'ouvre sur les appareils en ligne ; « À identifier » et une recherche, sur tous.
         etat.filtreEtat = cible.aIdentifier || etat.recherche ? "all" : "online";
         $("#filtre-a-identifier").checked = etat.aIdentifier;
-        $("#titre-appareils").textContent = etat.aIdentifier ? "À identifier" : "Appareils";
+        majTitreAppareils();
         $("#vue-appareils").hidden = false;
         majSegments();
         chargerAppareils();
+    } else if (cible.vue === "cluster") {
+        $("#vue-cluster").hidden = false;
+        chargerCluster();
     } else if (cible.vue === "journal") {
         $("#vue-journal").hidden = false;
         chargerJournal();
@@ -163,6 +189,12 @@ async function chargerComptes() {
         const c = await api("/api/devices/counts");
         $("#compte-appareils").textContent = c.total;
         $("#compte-a-identifier").textContent = c.a_identifier;
+        $("#compte-maison").textContent = c.maison_online;
+        $("#compte-cluster").textContent = c.cluster_pods == null ? "—" : c.cluster_pods;
+        if (etat.vue === "appareils" && etat.reseau === "maison") {
+            const st = $("#sous-titre-appareils");
+            st.textContent = `${st.dataset.cidr} · ${c.maison_online} en ligne · ${c.maison_a_identifier} à identifier`;
+        }
         $("#seg-online").textContent = c.online;
         $("#seg-offline").textContent = c.offline;
         $("#seg-all").textContent = c.total;
@@ -213,15 +245,15 @@ async function chargerEnsemble() {
         <li class="ligne-liste">
             ${pastille(d.is_online)}
             <button class="ligne-liste-texte" type="button" data-fiche="${d.id}">
-                <span class="${d.custom_name ? "" : "sans-nom"} tronque">${esc(nomAffiche(d))}</span>
+                ${celluleNom(d)}
                 <span class="mono petit">${esc(d.ip_address || "—")} · ${esc(ilYaPhrase(d.first_seen))}</span>
             </button>
-            ${d.custom_name ? "" : `<button class="btn btn-petit" type="button" data-nommer="${d.id}">Nommer</button>`}
+            ${estIdentifie(d) ? "" : `<button class="btn btn-petit" type="button" data-nommer="${d.id}">Nommer</button>`}
         </li>`).join("") : `<li class="vide">Aucun nouvel appareil depuis 7 jours.</li>`;
 
     $("#corps-enligne").innerHTML = data.online_devices.length ? data.online_devices.map((d) => `
         <tr class="ligne" data-fiche="${d.id}" tabindex="0">
-            <td><span class="cellule-nom">${pastille(true)}<span class="${d.custom_name ? "" : "sans-nom"} tronque">${esc(nomAffiche(d))}</span></span></td>
+            <td><span class="cellule-nom">${pastille(true)}${celluleNom(d)}</span></td>
             <td class="mono">${esc(d.ip_address || "—")}</td>
             <td class="mono discret">${esc(d.mac_address)}</td>
             <td class="secondaire tronque">${esc(fabricant(d))}</td>
@@ -326,6 +358,7 @@ async function chargerAppareils() {
     if (etat.filtreEtat !== "all") params.set("status", etat.filtreEtat);
     if (etat.aIdentifier) params.set("a_identifier", "1");
     if (etat.recherche) params.set("q", etat.recherche);
+    if (etat.reseau) params.set("reseau", etat.reseau);
     const jeton = ++jetonAppareils;
     let liste;
     try {
@@ -339,23 +372,84 @@ async function chargerAppareils() {
     corps.innerHTML = liste.length ? liste.map((d) => `
         <tr class="ligne" data-fiche="${d.id}" tabindex="0">
             <td><span class="cellule-nom">${pastille(d.is_online)}<span class="nom-pile">
-                <span class="${d.custom_name ? "" : "sans-nom"} tronque">${esc(nomAffiche(d))}</span>
-                <span class="petit tronque">${esc(d.custom_name && d.hostname ? d.hostname : "—")}</span></span></span></td>
+                ${celluleNom(d)}
+                <span class="petit tronque">${esc(sousTitre(d))}</span></span></span></td>
             <td class="mono">${esc(d.ip_address || "—")}</td>
             <td class="mono discret">${esc(d.mac_address)}</td>
             <td class="secondaire tronque">${esc(fabricant(d))}</td>
             <td class="secondaire">${esc(systeme(d.os_info))}</td>
             <td class="mono discret">${esc(ilYa(d.last_seen))}</td>
-            <td class="cellule-action">${d.custom_name ? "" : `<button class="btn btn-petit" type="button" data-nommer="${d.id}">Nommer</button>`}</td>
+            <td class="cellule-action">${estIdentifie(d) ? "" : `<button class="btn btn-petit" type="button" data-nommer="${d.id}">Nommer</button>`}</td>
         </tr>`).join("") : `<tr><td colspan="7" class="vide">${etat.recherche ? "Aucun appareil ne correspond à cette recherche." : "Aucun appareil dans ce filtre."}</td></tr>`;
 
     const c = await chargerComptes();
     if (c) {
         const morceaux = [`${liste.length} appareil${liste.length > 1 ? "s" : ""} affiché${liste.length > 1 ? "s" : ""}`];
+        if (liste.some((d) => !d.custom_name && d.nom_suggere)) morceaux.push("le badge k3s marque un nom suggéré par l'API Kubernetes ; il s'efface dès que vous donnez votre propre nom");
         if (c.fantomes) morceaux.push(`${c.fantomes} hors ligne depuis plus de 7 jours, archivables en une fois`);
         $("#note-appareils").innerHTML = esc(morceaux.join(" · ")) +
             (c.fantomes ? ` · <button class="lien" type="button" data-archiver-fantomes>Archiver les fantômes</button>` : "");
     }
+}
+
+function majTitreAppareils() {
+    const st = $("#sous-titre-appareils");
+    st.dataset.cidr = $(".reseaux [data-vue=maison] .mono").textContent;
+    if (etat.reseau === "maison") {
+        $("#titre-appareils").textContent = "Maison";
+        st.textContent = st.dataset.cidr;
+        st.hidden = false;
+    } else {
+        $("#titre-appareils").textContent = etat.aIdentifier ? "À identifier" : "Appareils";
+        st.hidden = true;
+    }
+}
+
+// --- Cluster k3s ----------------------------------------------------------
+
+let donneesCluster = null;
+
+async function chargerCluster() {
+    try {
+        donneesCluster = await api("/api/cluster");
+    } catch (e) {
+        donneesCluster = { disponible: false, raison: "Laneyes n'a pas pu interroger l'API Kubernetes." };
+    }
+    const c = donneesCluster;
+    $("#cluster-indisponible").hidden = c.disponible;
+    $("#cluster-contenu").hidden = !c.disponible;
+    if (!c.disponible) {
+        $("#sous-titre-cluster").textContent = `${c.cidrs[0] || ""} · indisponible`;
+        $("#cluster-raison").textContent = c.raison || "";
+        return;
+    }
+    const nbPods = c.pods.length;
+    $("#sous-titre-cluster").textContent =
+        `${c.cidrs[0]} · ${c.noeuds.length} nœud${c.noeuds.length > 1 ? "s" : ""} · ${nbPods} pod${nbPods > 1 ? "s" : ""} · vue en direct, sans historique`;
+    // Les tunnels : un par nœud, vers son sous-réseau de pods. Celui du nœud local n'est pas un tunnel.
+    const local = c.noeud_local;
+    $("#tunnels-depuis").textContent = local ? `· un par nœud, vus depuis ${local}` : "· un par nœud";
+    $("#tunnels").innerHTML = c.noeuds.filter((n) => !n.ici && n.tunnel).map((n) => `
+        <div class="carte tunnel">
+            <span>vers ${esc(n.nom)}</span>
+            <span class="mono petit">${esc(n.tunnel)} · ${n.pods} pod${n.pods > 1 ? "s" : ""}</span>
+        </div>`).join("") || `<p class="vide-court">Aucun autre nœud.</p>`;
+    if (etat.noeud !== "tous" && !c.noeuds.some((n) => n.nom === etat.noeud)) etat.noeud = "tous";
+    $("#filtre-noeuds").innerHTML = [["tous", "Tous"], ...c.noeuds.map((n) => [n.nom, n.nom])].map(([v, l]) =>
+        `<button type="button" data-noeud="${esc(v)}" aria-pressed="${v === etat.noeud}">${esc(l)}</button>`).join("");
+    afficherPods();
+}
+
+function afficherPods() {
+    const pods = donneesCluster.pods.filter((p) => etat.noeud === "tous" || p.noeud === etat.noeud);
+    $$("[data-noeud]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.noeud === etat.noeud)));
+    $("#corps-pods").innerHTML = pods.length ? pods.map((p) => `
+        <tr>
+            <td><span class="cellule-nom">${pastille(true)}<span class="tronque">${esc(p.app)} <span class="mono petit">${esc(p.suffixe)}</span></span></span></td>
+            <td class="secondaire">${esc(p.namespace)}</td>
+            <td class="mono secondaire">${esc(p.ip)}</td>
+            <td class="secondaire">${esc(p.noeud || "—")}</td>
+        </tr>`).join("") : `<tr><td colspan="4" class="vide">Aucun pod sur ce nœud.</td></tr>`;
 }
 
 // --- Fiche ----------------------------------------------------------------
@@ -372,12 +466,13 @@ async function ouvrirFiche(id, { nommer = false } = {}) {
     $("#fiche-etat").innerHTML = `${pastille(d.is_online)}${esc(d.is_online ? `En ligne, vu ${ilYaPhrase(d.last_seen)}` : `Hors ligne, vu ${ilYaPhrase(d.last_seen)}`)}`;
     const nom = $("#fiche-nom");
     nom.value = d.custom_name || "";
-    nom.placeholder = "Donner un nom à cet appareil";
+    nom.placeholder = d.nom_suggere ? `${d.nom_suggere} (suggéré par k3s)` : "Donner un nom à cet appareil";
     $("#fiche-notes").value = d.notes || "";
 
     const champs = [
         ["Adresse IP", d.ip_address || "—", true],
         ["MAC", d.mac_address, true],
+        ...(d.nom_suggere ? [["Nom suggéré", `${d.nom_suggere} · ${d.nom_suggere_detail}`, false]] : []),
         ["Nom d'hôte", d.hostname || "—", false],
         ["Fabricant", fabricant(d), false],
         ["Système", d.os_info || "Inconnu · lancer un scan approfondi", false],
@@ -526,6 +621,7 @@ async function chargerJournal() {
 
 function rafraichir() {
     if (etat.vue === "appareils") chargerAppareils();
+    else if (etat.vue === "cluster") chargerCluster();
     else if (etat.vue === "journal") chargerJournal();
     else chargerEnsemble();
     chargerComptes();
@@ -541,6 +637,8 @@ document.addEventListener("click", (ev) => {
     if (ev.target.closest("[data-archiver-fantomes]")) { archiverFantomes(); return; }
     const seg = ev.target.closest("[data-etat]");
     if (seg) { etat.filtreEtat = seg.dataset.etat; majSegments(); chargerAppareils(); return; }
+    const noeud = ev.target.closest("[data-noeud]");
+    if (noeud) { etat.noeud = noeud.dataset.noeud; afficherPods(); return; }
     const j = ev.target.closest("[data-journal]");
     if (j) { etat.journal = j.dataset.journal; chargerJournal(); }
 });
@@ -558,7 +656,7 @@ $("#recherche-appareils").addEventListener("input", (ev) => {
 });
 $("#filtre-a-identifier").addEventListener("change", (ev) => {
     etat.aIdentifier = ev.target.checked;
-    $("#titre-appareils").textContent = etat.aIdentifier ? "À identifier" : "Appareils";
+    majTitreAppareils();
     chargerAppareils();
 });
 // La recherche de la vue d'ensemble ouvre la liste complète, filtrée.

@@ -1,11 +1,12 @@
+import os
 from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, render_template, request
 from sqlalchemy import and_, or_
 
-from app import db
+from app import db, kube, reseaux
 from app.models import Device, ScanRecord, ScanEvent
-from app.scanner import quick_scan, deep_scan
+from app.scanner import _get_local_info, quick_scan, deep_scan
 from config import Config
 
 main = Blueprint("main", __name__)
@@ -20,15 +21,39 @@ def _maintenant() -> datetime:
 
 
 def _visible():
-    """Les appareils affichés : non archivés, ou archivés puis revus sur le réseau."""
-    return or_(
-        Device.archived.is_(False),
-        and_(Device.archived_at.isnot(None), Device.last_seen > Device.archived_at),
+    """Les appareils affichés : non archivés (ou archivés puis revus sur le réseau), hors cluster.
+    Les pods et tunnels d'avant la V2 restent en base jusqu'à la purge, mais ne s'affichent plus."""
+    return and_(
+        or_(
+            Device.archived.is_(False),
+            and_(Device.archived_at.isnot(None), Device.last_seen > Device.archived_at),
+        ),
+        reseaux.filtre_hors_cluster(Device.ip_address),
     )
 
 
-def _sans_nom():
-    return or_(Device.custom_name.is_(None), Device.custom_name == "")
+def _suggestions() -> dict:
+    """IP d'un nœud k3s -> nom suggéré (API Kubernetes, en cache une minute)."""
+    return kube.noms_suggeres(kube.instantane())
+
+
+def _sans_nom(suggestions=None):
+    """À identifier : ni nom donné, ni nom suggéré par Kubernetes."""
+    condition = or_(Device.custom_name.is_(None), Device.custom_name == "")
+    ips = list((suggestions if suggestions is not None else _suggestions()).keys())
+    if ips:
+        condition = and_(condition, or_(Device.ip_address.is_(None), Device.ip_address.notin_(ips)))
+    return condition
+
+
+def _dict(device, suggestions) -> dict:
+    """to_dict + réseau et nom suggéré. Le nom suggéré ne s'écrit jamais dans custom_name."""
+    d = device.to_dict()
+    d["reseau"] = reseaux.classer(device.ip_address)
+    s = suggestions.get(device.ip_address)
+    d["nom_suggere"] = s["nom"] if s else None
+    d["nom_suggere_detail"] = s["detail"] if s else None
+    return d
 
 
 def _fantomes(maintenant: datetime):
@@ -41,6 +66,8 @@ def index():
     return render_template(
         "index.html",
         reseau=Config.NETWORK_CIDR,
+        # Le réseau des pods (10.42.0.0/16) ; celui des services n'a pas d'hôte à montrer.
+        cidrs_cluster=str(reseaux.cluster()[0]) if reseaux.cluster() else "",
         cadence_rapide=Config.AUTO_SCAN_MINUTES,
         cadence_approfondi=Config.DEEP_SCAN_HOURS,
     )
@@ -77,6 +104,7 @@ def api_devices():
     q : nom, nom d'hôte, IP ou MAC ; archives=1 : les archivés seulement.
     """
     status = request.args.get("status")
+    suggestions = _suggestions()
     query = Device.query
     if request.args.get("archives") == "1":
         query = query.filter(~_visible())
@@ -87,7 +115,11 @@ def api_devices():
     elif status == "offline":
         query = query.filter(Device.is_online.is_(False))
     if request.args.get("a_identifier") == "1":
-        query = query.filter(_sans_nom())
+        query = query.filter(_sans_nom(suggestions))
+    if request.args.get("reseau") == "maison":
+        dans = reseaux.filtre_dans(Device.ip_address, reseaux.maison())
+        if dans is not None:
+            query = query.filter(dans)
     q = (request.args.get("q") or "").strip()
     if q:
         motif = f"%{q}%"
@@ -97,26 +129,72 @@ def api_devices():
             Device.vendor.ilike(motif),
         ))
     devices = query.order_by(Device.is_online.desc(), Device.last_seen.desc()).all()
-    return jsonify([d.to_dict() for d in devices])
+    if q and not devices:
+        # Un nom suggéré n'est pas en base : la recherche « rpi4-worker » le retrouve par son IP.
+        ips = [ip for ip, s in suggestions.items() if q.lower() in s["nom"].lower()]
+        if ips:
+            devices = (Device.query.filter(_visible(), Device.ip_address.in_(ips))
+                       .order_by(Device.ip_address).all())
+    return jsonify([_dict(d, suggestions) for d in devices])
 
 
 @main.route("/api/devices/counts")
 def api_device_counts():
     """Compteurs de la barre latérale et des filtres."""
     visibles = Device.query.filter(_visible())
+    donnees = kube.instantane()
+    suggestions = kube.noms_suggeres(donnees)
+    maison = reseaux.filtre_dans(Device.ip_address, reseaux.maison())
+    en_maison = visibles.filter(maison) if maison is not None else visibles
     return jsonify({
         "total": visibles.count(),
         "online": visibles.filter(Device.is_online.is_(True)).count(),
         "offline": visibles.filter(Device.is_online.is_(False)).count(),
-        "a_identifier": visibles.filter(_sans_nom()).count(),
+        "a_identifier": visibles.filter(_sans_nom(suggestions)).count(),
         "fantomes": _fantomes(_maintenant()).count(),
+        "maison_online": en_maison.filter(Device.is_online.is_(True)).count(),
+        "maison_a_identifier": en_maison.filter(_sans_nom(suggestions)).count(),
+        "cluster_pods": _pods_du_cluster(donnees) if donnees.get("disponible") else None,
     })
+
+
+def _pods_du_cluster(donnees) -> int:
+    return sum(1 for p in donnees["pods"] if reseaux.classer(p["ip"]) == "cluster")
+
+
+def _noeud_local(donnees) -> str | None:
+    """Le nœud où tourne Laneyes (hostNetwork : son IP locale est celle du nœud)."""
+    nom = os.environ.get("NODE_NAME")
+    if nom:
+        return nom
+    local = _get_local_info()
+    if local:
+        for n in donnees["noeuds"]:
+            if local["ip"] in n["ips"]:
+                return n["nom"]
+    return None
+
+
+@main.route("/api/cluster")
+def api_cluster():
+    """Vue Cluster, en direct depuis l'API Kubernetes : rien n'est enregistré."""
+    donnees = kube.instantane()
+    cidrs = [str(r) for r in reseaux.cluster()]
+    if not donnees.get("disponible"):
+        return jsonify({"disponible": False, "raison": donnees.get("raison"), "cidrs": cidrs})
+    pods = [p for p in donnees["pods"] if reseaux.classer(p["ip"]) == "cluster"]
+    ici = _noeud_local(donnees)
+    par_noeud = {}
+    for p in pods:
+        par_noeud[p["noeud"]] = par_noeud.get(p["noeud"], 0) + 1
+    noeuds = [{**n, "pods": par_noeud.get(n["nom"], 0), "ici": n["nom"] == ici} for n in donnees["noeuds"]]
+    return jsonify({"disponible": True, "cidrs": cidrs, "noeud_local": ici, "noeuds": noeuds, "pods": pods})
 
 
 @main.route("/api/devices/<int:device_id>")
 def api_device_detail(device_id):
     device = db.get_or_404(Device, device_id)
-    return jsonify(device.to_dict())
+    return jsonify(_dict(device, _suggestions()))
 
 
 @main.route("/api/devices/<int:device_id>", methods=["PUT"])
@@ -258,6 +336,7 @@ def api_dashboard():
         jour = (debut + timedelta(days=i)).isoformat()
         timeline.append({"date": jour, "hosts": maxima.get(jour)})
 
+    suggestions = _suggestions()
     nouveaux = (visibles.filter(Device.first_seen >= semaine)
                 .order_by(Device.first_seen.desc()).limit(6).all())
     en_ligne = (visibles.filter(Device.is_online.is_(True))
@@ -269,13 +348,13 @@ def api_dashboard():
             "online": online,
             "offline": total - online,
             "new_this_week": visibles.filter(Device.first_seen >= semaine).count(),
-            "unnamed": visibles.filter(_sans_nom()).count(),
+            "unnamed": visibles.filter(_sans_nom(suggestions)).count(),
             "ghosts": _fantomes(maintenant).count(),
             "last_scan": last_scan,
         },
         "timeline": timeline,
-        "new_devices": [d.to_dict() for d in nouveaux],
-        "online_devices": [d.to_dict() for d in en_ligne],
+        "new_devices": [_dict(d, suggestions) for d in nouveaux],
+        "online_devices": [_dict(d, suggestions) for d in en_ligne],
     })
 
 

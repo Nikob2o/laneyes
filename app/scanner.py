@@ -12,6 +12,7 @@ from flask import current_app
 
 from app import db
 from app.models import Device, ScanRecord, ScanEvent
+from app.reseaux import classer
 
 
 def _record_event(scan_type, target, started_at, status, message,
@@ -168,7 +169,11 @@ def _quick_scan_impl(network_cidr: str) -> dict:
     Returns summary dict.
     """
     scan_time = datetime.now(timezone.utc)
-    hosts = _discover_hosts(network_cidr)
+    vus = _discover_hosts(network_cidr)
+    # Pods et tunnels Flannel (lus dans la table ARP en hostNetwork) : ils changent d'IP et de
+    # MAC à chaque redémarrage. Ils ne sont pas enregistrés ; la vue Cluster lit l'API Kubernetes.
+    hosts = [h for h in vus if classer(h["ip"]) != "cluster"]
+    ignores = len(vus) - len(hosts)
 
     new_devices = 0
     updated_devices = 0
@@ -231,6 +236,7 @@ def _quick_scan_impl(network_cidr: str) -> dict:
         "hosts_found": len(hosts),
         "new_devices": new_devices,
         "updated_devices": updated_devices,
+        "cluster_ignored": ignores,
         "devices": [d.to_dict() for d in devices_found],
     }
 
@@ -342,6 +348,8 @@ def quick_scan(network_cidr: str) -> dict:
             f"Found {result['hosts_found']} hosts "
             f"({result['new_devices']} new, {result['updated_devices']} updated)"
         )
+        if result.get("cluster_ignored"):
+            message += f"; {result['cluster_ignored']} cluster address(es) skipped"
         event = _record_event(
             "quick", network_cidr, started_at, status, message,
             hosts_found=result["hosts_found"],

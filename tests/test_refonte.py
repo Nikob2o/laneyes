@@ -143,7 +143,7 @@ def test_journal_filtres(client, app):
 
 def test_page_en_francais_sans_violet_ni_emoji_ni_chartjs(client):
     page = client.get("/").get_data(as_text=True)
-    for texte in ("Vue d'ensemble", "Appareils", "À identifier", "Journal des scans", "Réseau surveillé",
+    for texte in ("Vue d'ensemble", "Appareils", "À identifier", "Journal des scans", "Réseaux", "Cluster k3s",
                   "10.9.8.0/24", "Archiver les fantômes ?", "Présence, 14 derniers jours"):
         assert texte in page, texte
     for interdit in ("Quick Scan", "Dashboard", "Devices", "chart.js", "Chart("):

@@ -30,9 +30,18 @@
             <a href="#/a-identifier" data-vue="a-identifier">{{ icone('etiquette') }}<span class="nav-nom">À identifier</span><span class="nav-compte" id="compte-a-identifier"></span></a>
             <a href="#/journal" data-vue="journal">{{ icone('journal') }}<span class="nav-nom">Journal des scans</span></a>
         </nav>
+        <nav class="reseaux" aria-label="Réseaux">
+            <span class="reseaux-titre">Réseaux</span>
+            <a href="#/maison" data-vue="maison">
+                <span class="reseau-ligne"><span>Maison</span><span class="nav-compte" id="compte-maison"></span></span>
+                <span class="mono petit">{{ reseau }}</span>
+            </a>
+            <a href="#/cluster" data-vue="cluster">
+                <span class="reseau-ligne"><span>Cluster k3s</span><span class="nav-compte" id="compte-cluster"></span></span>
+                <span class="mono petit">{{ cidrs_cluster }}</span>
+            </a>
+        </nav>
         <div class="encart">
-            <span class="petit">Réseau surveillé</span>
-            <span class="mono">{{ reseau }}</span>
             <span class="petit">{% if cadence_rapide %}Scan rapide toutes les {{ cadence_rapide }} min{% else %}Scan rapide manuel{% endif %}</span>
         </div>
       </div>
@@ -85,7 +94,10 @@
         <!-- Appareils et À identifier -->
         <section class="vue" id="vue-appareils" hidden>
             <header class="entete">
-                <h1 id="titre-appareils">Appareils</h1>
+                <div class="entete-titre">
+                    <h1 id="titre-appareils">Appareils</h1>
+                    <span class="mono secondaire" id="sous-titre-appareils" hidden></span>
+                </div>
                 <div class="actions">
                     <button class="btn btn-primaire" type="button" data-scan="quick">Scan rapide</button>
                 </div>
@@ -106,6 +118,41 @@
                 </table>
             </div>
             <p class="note" id="note-appareils"></p>
+        </section>
+
+        <!-- Cluster k3s : en direct depuis l'API Kubernetes -->
+        <section class="vue" id="vue-cluster" hidden>
+            <header class="entete">
+                <div class="entete-titre">
+                    <h1>Cluster k3s</h1>
+                    <span class="mono secondaire" id="sous-titre-cluster"></span>
+                </div>
+                <span class="discret">Noms lus dans l'API Kubernetes (lecture seule)</span>
+            </header>
+            <div id="cluster-indisponible" class="carte indisponible" hidden>
+                <h2>Vue Cluster indisponible</h2>
+                <p id="cluster-raison"></p>
+                <p class="discret">Le reste de Laneyes fonctionne normalement : le réseau Maison ne dépend pas de l'API Kubernetes.</p>
+            </div>
+            <div id="cluster-contenu" hidden>
+                <section class="bloc-tunnels">
+                    <h2>Tunnels Flannel <span class="discret" id="tunnels-depuis"></span></h2>
+                    <div class="tunnels" id="tunnels"></div>
+                </section>
+                <div class="carte carte-tableau">
+                    <div class="tableau-tete">
+                        <h2>Pods</h2>
+                        <div class="segments segments-souples" role="group" aria-label="Filtrer par nœud" id="filtre-noeuds"></div>
+                    </div>
+                    <div class="defile">
+                        <table class="tableau tableau-pods">
+                            <thead><tr><th>Pod</th><th>Namespace</th><th>IP</th><th>Nœud</th></tr></thead>
+                            <tbody id="corps-pods"></tbody>
+                        </table>
+                    </div>
+                </div>
+                <p class="note">Un pod qui redémarre change d'IP et de MAC : il est remplacé ici, il ne devient jamais un fantôme et ne compte pas dans « À identifier ».</p>
+            </div>
         </section>
 
         <!-- Journal -->
