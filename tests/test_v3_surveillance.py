@@ -1,4 +1,4 @@
-"""V3 (28/11/2026) : alertes ntfy, surveillance, noms mDNS et Pi-hole, ports, /metrics, présence."""
+"""V3 (28/11/2026) : alertes ntfy, surveillance, noms mDNS, ports, /metrics, présence (sans Pi-hole)."""
 import json
 import struct
 from datetime import timedelta
@@ -12,7 +12,8 @@ from conftest import maintenant
 def ntfy(app, monkeypatch):
     """ntfy configuré ; les envois sont capturés au lieu de partir sur le réseau."""
     from app import alertes
-    app.config.update(NTFY_URL="http://ntfy.test", NTFY_TOPIC="laneyes", PUBLIC_URL="https://laneyes.test")
+    app.config.update(NTFY_URL="http://ntfy.test", NTFY_TOPIC="laneyes", NTFY_TOKEN="tk_test",
+                      PUBLIC_URL="https://laneyes.test")
     envois = []
     monkeypatch.setattr(alertes, "_poster", lambda titre, message, tags, priorite, clic:
                         envois.append({"titre": titre, "message": message, "clic": clic}))
@@ -100,7 +101,7 @@ def test_priorite_des_noms(app, ajouter, client, monkeypatch):
     from app import alertes, kube
     monkeypatch.setattr(kube, "instantane", lambda: {"disponible": False})
     d = ajouter("AA:00:00:00:00:30", "10.9.8.30", hostname="dns.lan", vendor="Apple, Inc.",
-                mdns_nom="iPhone de Léa", pihole_nom="iphone-lea")
+                mdns_nom="iPhone de Léa")
     v = client.get(f"/api/devices/{d}").get_json()
     assert (v["nom_affiche"], v["nom_source"]) == ("iPhone de Léa", "mdns")
     from app.models import Device
@@ -110,14 +111,12 @@ def test_priorite_des_noms(app, ajouter, client, monkeypatch):
         suggestions = {"10.9.8.30": {"nom": "rpi4-worker", "detail": "nœud k3s"}}
         assert alertes.nom_et_source(dev, suggestions) == ("rpi4-worker", "k3s")
         dev.mdns_nom = None
-        assert alertes.nom_et_source(dev) == ("iphone-lea", "pihole")
-        dev.pihole_nom = None
         assert alertes.nom_et_source(dev) == ("dns.lan", "dns")
         dev.hostname = None
         assert alertes.nom_et_source(dev) == ("Apple, Inc. · inconnu", "fabricant")
         dev.custom_name = "Téléphone de Léa"
         assert alertes.nom_et_source(dev, suggestions) == ("Téléphone de Léa", "main")
-    # Un nom mDNS ou Pi-hole suffit : l'appareil n'est plus « à identifier ».
+    # Un nom mDNS suffit : l'appareil n'est plus « à identifier ».
     assert client.get("/api/devices?a_identifier=1").get_json() == []
 
 
@@ -210,28 +209,37 @@ def test_analyse_mdns_avec_compression():
         analyser(entete + q_nom[:5])                                   # tronqué : rejeté, pas de plantage
 
 
-def test_rafraichir_les_noms(app, ajouter, monkeypatch):
-    from app import noms
+def test_rafraichir_les_noms_mdns(app, ajouter, monkeypatch):
+    from app import db, noms
     from app.models import Device
     i = ajouter("3A:00:00:00:01:65", "10.9.8.165")
     j = ajouter("B4:00:00:00:00:13", "10.9.8.13", mdns_nom="Ancien nom")
     monkeypatch.setattr(noms, "sonder_mdns", lambda s: {"10.9.8.165": {"nom": "iPhone de Léa", "modele": "iPhone14,2"}})
-    appels = []
-
-    def faux_pihole(url, methode, chemin, sid=None, corps=None):
-        appels.append((methode, chemin))
-        if chemin == "/api/auth" and methode == "POST":
-            return {"session": {"sid": "abc", "valid": True}}
-        if chemin.startswith("/api/network/devices"):
-            return {"devices": [{"hwaddr": "b4:00:00:00:00:13", "ips": [{"ip": "10.9.8.13", "name": "nas.lan"}]}]}
-        return {}
-    monkeypatch.setattr(noms, "_pihole", faux_pihole)
-    app.config.update(PIHOLE_URL="http://pihole.test", PIHOLE_PASSWORD="secret", MDNS_SECONDES=1)
-    monkeypatch.setattr(noms, "_dernier_pihole", 0.0)
+    app.config.update(MDNS_SECONDES=1)
     with app.app_context():
-        assert noms.rafraichir(maintenant=10_000.0) == {"mdns": 1, "pihole": 1}
-        from app import db
+        assert noms.rafraichir() == {"mdns": 1}
         a, b = db.session.get(Device, i), db.session.get(Device, j)
         assert (a.mdns_nom, a.mdns_modele) == ("iPhone de Léa", "iPhone14,2")
-        assert b.mdns_nom == "Ancien nom" and b.pihole_nom == "nas.lan"      # muet en mDNS : nom gardé
-    assert ("DELETE", "/api/auth") in appels                                 # session Pi-hole refermée
+        assert b.mdns_nom == "Ancien nom"                                  # muet en mDNS : nom gardé
+
+
+def test_aucune_integration_pihole():
+    """Décision du 28/11 : noms par mDNS et DNS seulement."""
+    import os
+    racine = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for f in ("config.py", "app/noms.py", "app/alertes.py", "app/routes.py", "app/models.py"):
+        texte = open(os.path.join(racine, f), encoding="utf-8").read()
+        assert "PIHOLE" not in texte and "pihole_nom" not in texte, f
+
+
+def test_ntfy_sans_jeton_desactive_avec_la_raison(app, ajouter, client, monkeypatch):
+    from app import alertes
+    envois = []
+    monkeypatch.setattr(alertes, "_poster", lambda *a: envois.append(a))
+    app.config.update(NTFY_URL="http://ntfy.test", NTFY_TOKEN="")
+    i = ajouter("AA:00:00:00:00:02", "10.9.8.2")
+    _apres(app, [i], [])
+    a = client.get("/api/alertes").get_json()
+    assert envois == [] and a["ntfy_configure"] is False
+    assert "NTFY_TOKEN" in a["ntfy_raison"] and a["notifications"][0]["etat"] == "non_configure"
+    assert client.post("/api/alertes/test").status_code == 503

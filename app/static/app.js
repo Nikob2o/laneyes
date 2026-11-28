@@ -126,11 +126,10 @@ function systemeLong(d) {
     return "Inconnu · lancer un scan approfondi";
 }
 
-// Ordre du nom (V3) : donné à la main, nœud k3s, mDNS, Pi-hole, hostname DNS, fabricant.
+// Ordre du nom (V3) : donné à la main, nœud k3s, mDNS, hostname DNS, fabricant.
 const SOURCES_NOM = {
     k3s: ["k3s", "Nom suggéré par l'API Kubernetes"],
     mdns: ["mDNS", "Nom annoncé par l'appareil en mDNS"],
-    pihole: ["Pi-hole", "Nom du client dans Pi-hole"],
 };
 
 function sourceNom(d) {
@@ -140,10 +139,10 @@ function sourceNom(d) {
 }
 
 function estIdentifie(d) {
-    return ["main", "k3s", "mdns", "pihole"].includes(sourceNom(d));
+    return ["main", "k3s", "mdns"].includes(sourceNom(d));
 }
 
-// Nom + badge quand le nom est suggéré (k3s, mDNS, Pi-hole) et pas donné à la main.
+// Nom + badge quand le nom est suggéré (k3s, mDNS) et pas donné à la main.
 function celluleNom(d) {
     const s = SOURCES_NOM[sourceNom(d)];
     const badge = s ? `<span class="badge-k3s" title="${esc(s[1])}">${esc(s[0])}</span>` : "";
@@ -532,7 +531,7 @@ async function chargerAlertes() {
     try { a = await api("/api/alertes"); } catch (e) { annoncer("Impossible de charger les alertes.", true); return; }
     $("#ntfy-etat").innerHTML = a.ntfy_configure
         ? `<span class="point point-enligne" aria-hidden="true"></span>Envoi vers <span class="mono">${esc(a.ntfy_cible)}</span>`
-        : `<span class="point point-horsligne" aria-hidden="true"></span>ntfy non configuré (variable NTFY_URL)`;
+        : `<span class="point point-horsligne" aria-hidden="true"></span>${esc(a.ntfy_raison)}`;
     $("#alertes-silence").checked = a.silence;
     $("#alertes-test").disabled = !a.ntfy_configure;
     $("#alertes-regles").textContent =

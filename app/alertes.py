@@ -57,9 +57,19 @@ def _poster(titre, message, tags, priorite, clic):
         r.read()
 
 
+def etat_ntfy() -> tuple[bool, str | None]:
+    """(prêt, raison si non prêt). Le compte ntfy est à créer côté ops : sans jeton, rien ne part."""
+    cfg = current_app.config
+    if not cfg.get("NTFY_URL"):
+        return False, "Alertes désactivées : NTFY_URL n'est pas définie."
+    if not cfg.get("NTFY_TOKEN"):
+        return False, "Alertes désactivées : pas de jeton ntfy (NTFY_TOKEN), le compte n'est pas encore créé."
+    return True, None
+
+
 def envoyer(genre, titre, message, device_id=None, tags=(), priorite=3, forcer=False) -> Notification:
     """Envoie (ou retient) une alerte et la consigne. `forcer` passe outre le silence (test)."""
-    if not current_app.config.get("NTFY_URL"):
+    if not etat_ntfy()[0]:
         etat = "non_configure"
     elif silence() and not forcer:
         etat = "silence"
@@ -82,8 +92,8 @@ def envoyer(genre, titre, message, device_id=None, tags=(), priorite=3, forcer=F
 # --- Noms (priorité V3) -----------------------------------------------------
 
 def nom_et_source(device, suggestions=None) -> tuple[str, str]:
-    """Nom affiché et sa source, dans l'ordre : nom donné, nœud k3s, mDNS, Pi-hole, hostname,
-    fabricant. Source : main, k3s, mdns, pihole, dns, fabricant, aucun."""
+    """Nom affiché et sa source, dans l'ordre : nom donné, nœud k3s, mDNS, hostname DNS,
+    fabricant. Source : main, k3s, mdns, dns, fabricant, aucun."""
     s = (suggestions or {}).get(device.ip_address)
     if device.custom_name:
         return device.custom_name, "main"
@@ -91,8 +101,6 @@ def nom_et_source(device, suggestions=None) -> tuple[str, str]:
         return s["nom"], "k3s"
     if device.mdns_nom:
         return device.mdns_nom, "mdns"
-    if device.pihole_nom:
-        return device.pihole_nom, "pihole"
     if device.hostname:
         return device.hostname, "dns"
     if device.vendor:

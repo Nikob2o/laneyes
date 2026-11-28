@@ -38,10 +38,10 @@ def _suggestions() -> dict:
 
 
 def _sans_nom(suggestions=None):
-    """À identifier : ni nom donné, ni nom suggéré (nœud k3s, mDNS, Pi-hole). Une adresse IPv6
+    """À identifier : ni nom donné, ni nom suggéré (nœud k3s, mDNS). Une adresse IPv6
     seule (fe80::, réseau « autre ») n'y compte pas : c'est une interface, pas un appareil."""
     condition = and_(or_(Device.custom_name.is_(None), Device.custom_name == ""),
-                     Device.mdns_nom.is_(None), Device.pihole_nom.is_(None),
+                     Device.mdns_nom.is_(None),
                      or_(Device.ip_address.is_(None), ~Device.ip_address.contains(":")))
     ips = list((suggestions if suggestions is not None else _suggestions()).keys())
     if ips:
@@ -444,12 +444,12 @@ def api_alertes():
     suggestions = _suggestions()
     surveilles = Device.query.filter(_visible(), Device.surveille.is_(True)).all()
     return jsonify({
-        "ntfy_configure": bool(cfg.get("NTFY_URL")),
+        "ntfy_configure": alertes.etat_ntfy()[0],
+        "ntfy_raison": alertes.etat_ntfy()[1],
         "ntfy_cible": f"{cfg.get('NTFY_URL', '').rstrip('/')}/{cfg.get('NTFY_TOPIC')}" if cfg.get("NTFY_URL") else None,
         "silence": alertes.silence(),
         "seuil_absences": cfg.get("ALERTE_ABSENCES", 3),
         "resume_au_dela": cfg.get("ALERTE_RESUME_AU_DELA", 5),
-        "pihole_configure": bool(cfg.get("PIHOLE_URL") and cfg.get("PIHOLE_PASSWORD")),
         "surveilles": [{**_dict(d, suggestions)} for d in surveilles],
         "suggestions": _suggestions_de_surveillance(suggestions),
         "notifications": [n.to_dict() for n in

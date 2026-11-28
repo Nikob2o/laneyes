@@ -1,22 +1,16 @@
-"""Noms découverts (V3) : mDNS / DNS-SD et clients de Pi-hole.
+"""Noms découverts (V3) : mDNS / DNS-SD (pas d'intégration Pi-hole : décision du 28/11).
 
 mDNS : une question ponctuelle, pas d'écoute permanente. La requête part d'un port éphémère
 vers 224.0.0.251:5353 ; d'après la RFC 6762 (§6.7, « legacy unicast »), chaque appareil répond
 alors en unicast à ce port. L'adresse source de la réponse est celle de l'appareil : c'est elle
 qui rattache le nom à la bonne ligne. Bibliothèque standard seulement (pas de zeroconf, qui
 garde des fils et des sockets ouverts en permanence).
-
-Pi-hole (API v6) : la liste des appareils du réseau, avec leurs noms, si PIHOLE_URL et
-PIHOLE_PASSWORD sont fournis. La session est fermée après chaque lecture (Pi-hole limite leur
-nombre).
 """
-import json
 import logging
 import random
 import socket
 import struct
 import time
-import urllib.request
 
 from flask import current_app
 
@@ -173,53 +167,15 @@ def sonder_mdns(secondes: float) -> dict:
     return resumer(reponses)
 
 
-# --- Pi-hole (API v6) ----------------------------------------------------------
-
-def _pihole(url, methode, chemin, sid=None, corps=None):
-    req = urllib.request.Request(url.rstrip("/") + chemin, method=methode,
-                                 data=json.dumps(corps).encode() if corps is not None else None,
-                                 headers={"Content-Type": "application/json", "Accept": "application/json"})
-    if sid:
-        req.add_header("X-FTL-SID", sid)
-    with urllib.request.urlopen(req, timeout=5) as r:
-        texte = r.read()
-    return json.loads(texte) if texte else {}
-
-
-def lire_pihole(url, mot_de_passe) -> dict:
-    """{MAC en majuscules: nom} des clients connus de Pi-hole."""
-    if not url or not mot_de_passe:
-        return {}
-    sid = _pihole(url, "POST", "/api/auth", corps={"password": mot_de_passe})["session"]["sid"]
+def rafraichir() -> dict:
+    """Met à jour mdns_nom et mdns_modele. Un appareil muet cette fois garde son nom précédent
+    (un téléphone en veille ne répond pas en mDNS)."""
+    compte = {"mdns": 0}
     try:
-        appareils = _pihole(url, "GET", "/api/network/devices?max_devices=500&max_addresses=4", sid=sid)
-    finally:
-        try:
-            _pihole(url, "DELETE", "/api/auth", sid=sid)
-        except Exception:
-            pass
-    out = {}
-    for a in appareils.get("devices", []):
-        noms = [i.get("name") for i in a.get("ips", []) if i.get("name")]
-        if a.get("hwaddr") and noms:
-            out[a["hwaddr"].upper()] = noms[0]
-    return out
-
-
-_dernier_pihole = 0.0
-
-
-def rafraichir(maintenant=None) -> dict:
-    """Met à jour mdns_nom, mdns_modele et pihole_nom. Un appareil muet cette fois garde son
-    nom précédent (un téléphone en veille ne répond pas en mDNS)."""
-    global _dernier_pihole
-    cfg = current_app.config
-    compte = {"mdns": 0, "pihole": 0}
-    mdns = {}
-    try:
-        mdns = sonder_mdns(cfg.get("MDNS_SECONDES", 2.5))
+        mdns = sonder_mdns(current_app.config.get("MDNS_SECONDES", 2.5))
     except OSError as e:
         logger.info("Sonde mDNS impossible : %s", e)
+        mdns = {}
     if mdns:
         for d in Device.query.filter(Device.ip_address.in_(list(mdns))).all():
             info = mdns[d.ip_address]
@@ -228,17 +184,5 @@ def rafraichir(maintenant=None) -> dict:
             if info["modele"] and info["modele"] != d.mdns_modele:
                 d.mdns_modele = info["modele"][:255]
             compte["mdns"] += 1
-    t = maintenant if maintenant is not None else time.monotonic()
-    if cfg.get("PIHOLE_URL") and cfg.get("PIHOLE_PASSWORD") and t - _dernier_pihole > 1800:
-        _dernier_pihole = t
-        try:
-            clients = lire_pihole(cfg["PIHOLE_URL"], cfg["PIHOLE_PASSWORD"])
-        except Exception as e:
-            logger.warning("Pi-hole injoignable : %s", type(e).__name__)
-            clients = {}
-        for d in Device.query.filter(Device.mac_address.in_(list(clients))).all() if clients else []:
-            if clients[d.mac_address] != d.pihole_nom:
-                d.pihole_nom = clients[d.mac_address][:255]
-            compte["pihole"] += 1
     db.session.commit()
     return compte

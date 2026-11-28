@@ -43,7 +43,6 @@ def _migrer():
         "alerte_nouveau_le": "ALTER TABLE devices ADD COLUMN alerte_nouveau_le DATETIME",
         "mdns_nom": "ALTER TABLE devices ADD COLUMN mdns_nom VARCHAR(255)",
         "mdns_modele": "ALTER TABLE devices ADD COLUMN mdns_modele VARCHAR(255)",
-        "pihole_nom": "ALTER TABLE devices ADD COLUMN pihole_nom VARCHAR(255)",
     }
     with db.engine.begin() as con:
         for nom, sql in ajouts.items():

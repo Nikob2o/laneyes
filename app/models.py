@@ -35,7 +35,6 @@ class Device(db.Model):
     alerte_nouveau_le = db.Column(db.DateTime)  # anti-rafale : une alerte « nouvel appareil » par MAC et par 24 h
     mdns_nom = db.Column(db.String(255))      # nom annoncé en mDNS (« iPhone de N »)
     mdns_modele = db.Column(db.String(255))   # modèle annoncé (« MacBookPro18,1 »)
-    pihole_nom = db.Column(db.String(255))    # nom du client dans Pi-hole
 
     scans = db.relationship("ScanRecord", backref="device", lazy="dynamic")
 
@@ -63,7 +62,6 @@ class Device(db.Model):
             "absences": self.absences or 0,
             "mdns_nom": self.mdns_nom,
             "mdns_modele": self.mdns_modele,
-            "pihole_nom": self.pihole_nom,
         }
 
 

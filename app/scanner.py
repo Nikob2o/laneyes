@@ -396,13 +396,13 @@ def quick_scan(network_cidr: str) -> dict:
 
 
 def _apres_scan_rapide(result):
-    """V3 : noms mDNS et Pi-hole, puis alertes. Rien ici ne fait échouer le scan."""
+    """V3 : noms mDNS, puis alertes. Rien ici ne fait échouer le scan."""
     from app import alertes, noms
     try:
         noms.rafraichir()
     except Exception as e:
         db.session.rollback()
-        logging.getLogger(__name__).warning("Noms mDNS / Pi-hole : %s", e)
+        logging.getLogger(__name__).warning("Noms mDNS : %s", e)
     try:
         alertes.apres_scan_rapide(result.get("new_ids", []), set(result.get("seen_macs", [])))
     except Exception as e:

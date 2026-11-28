@@ -15,7 +15,7 @@ class Config:
     NETWORK_CIDR = os.environ.get("NETWORK_CIDR", "192.168.1.0/24")
     # Réseau des pods et des services k3s : jamais enregistré, montré en direct (vue Cluster)
     CLUSTER_CIDRS = os.environ.get("CLUSTER_CIDRS", "10.42.0.0/16,10.43.0.0/16")
-    # V3 : alertes ntfy (vide = pas d'envoi), noms Pi-hole, adresse publique pour les liens
+    # V3 : alertes ntfy (URL et jeton requis, sinon alertes désactivées), adresse publique pour les liens
     NTFY_URL = os.environ.get("NTFY_URL", "")
     NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "laneyes")
     NTFY_TOKEN = os.environ.get("NTFY_TOKEN", "")
@@ -24,8 +24,6 @@ class Config:
     ALERTE_ABSENCES = int(os.environ.get("ALERTE_ABSENCES", "3"))
     # Au-delà de ce nombre de nouveaux appareils dans un même scan, une seule alerte résumée
     ALERTE_RESUME_AU_DELA = int(os.environ.get("ALERTE_RESUME_AU_DELA", "5"))
-    PIHOLE_URL = os.environ.get("PIHOLE_URL", "")
-    PIHOLE_PASSWORD = os.environ.get("PIHOLE_PASSWORD", "")
     # Sonde mDNS à chaque scan rapide (0 = désactivée), durée d'écoute en secondes
     MDNS_SECONDES = float(os.environ.get("MDNS_SECONDES", "2.5"))
     SCAN_TIMEOUT = int(os.environ.get("SCAN_TIMEOUT", "30"))
