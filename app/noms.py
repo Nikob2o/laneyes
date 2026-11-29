@@ -8,6 +8,7 @@ garde des fils et des sockets ouverts en permanence).
 """
 import logging
 import random
+import re
 import socket
 import struct
 import time
@@ -112,15 +113,48 @@ def _interroger(sock, questions, secondes) -> list[tuple[str, list[dict]]]:
             paquet, (ip, _) = sock.recvfrom(9000)
         except (socket.timeout, OSError):
             return recus
-        try:
-            recus.append((ip, analyser(paquet)))
-        except (ValueError, struct.error, IndexError):
-            continue  # paquet malformé : on l'ignore
+        attribue = attribuer(ip, paquet)
+        if attribue:
+            recus.append(attribue)
+
+
+def attribuer(ip_source: str, paquet: bytes):
+    """(IP de l'appareil, enregistrements) d'une RÉPONSE mDNS, sinon None.
+
+    - Une question (bit QR à 0) est ignorée : sur 5353, ses « réponses connues » décrivent
+      d'autres appareils que celui qui demande.
+    - Si la réponse porte une seule adresse IPv4 (enregistrement A), c'est elle qui compte : un
+      proxy de veille Bonjour répond pour un appareil endormi, depuis sa propre adresse.
+    """
+    if len(paquet) < 12 or not struct.unpack("!H", paquet[2:4])[0] & 0x8000:
+        return None
+    try:
+        enregistrements = analyser(paquet)
+    except (ValueError, struct.error, IndexError):
+        return None  # paquet malformé : on l'ignore
+    adresses = {e["donnees"] for e in enregistrements if e["type"] == T_A}
+    return (adresses.pop() if len(adresses) == 1 else ip_source), enregistrements
+
+
+# Suffixes ajoutés par les serveurs, pas par l'appareil : avahi « rpi3-worker2 [b8:27:…] »
+# (_workstation), Netatalk « Fonas(AFP) ».
+_SUFFIXES = re.compile(r"\s*(\[[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}\]|\((AFP|SMB|NFS)\))\s*$")
+
+# Modèles annoncés par Netatalk (AFP) pour se faire passer pour un Mac : un QNAP devient un
+# « Xserve ». Ils ne disent rien de l'appareil et ne doivent pas nourrir la déduction du système.
+FAUX_MODELES = {"xserve", "rackmac", "macintosh", "timecapsule"}
+
+
+def nettoyer(nom: str) -> str:
+    precedent = None
+    while nom != precedent:
+        precedent, nom = nom, _SUFFIXES.sub("", nom).strip()
+    return nom
 
 
 def _instance(nom_complet: str, service: str) -> str:
     instance = nom_complet[: -len(service) - 1] if nom_complet.endswith("." + service) else nom_complet
-    return instance.split("@", 1)[-1].strip()  # RAOP : « 3C22FB…@Salon » -> « Salon »
+    return nettoyer(instance.split("@", 1)[-1].strip())  # RAOP : « 3C22FB…@Salon » -> « Salon »
 
 
 def resumer(reponses: list[tuple[str, list[dict]]]) -> dict:
@@ -140,21 +174,48 @@ def resumer(reponses: list[tuple[str, list[dict]]]) -> dict:
                 if service == "_googlecast._tcp.local" and txt.get("fn"):
                     info["nom"], info["service"] = txt["fn"], service
                 modele = txt.get("model") or txt.get("md") or txt.get("ty") or txt.get("am")
-                if modele and (not info["modele"] or service == "_device-info._tcp.local"):
+                afp = "(AFP)" in e["nom"]  # _device-info de Netatalk : modèle factice
+                if modele and not afp and modele.strip().lower().split(",")[0] not in FAUX_MODELES \
+                        and (not info["modele"] or service == "_device-info._tcp.local"):
                     info["modele"] = modele
     return {ip: {k: v for k, v in i.items() if k != "instances"} | {"instances": i["instances"]}
             for ip, i in par_ip.items() if i["nom"] or i["modele"]}
 
 
-def sonder_mdns(secondes: float) -> dict:
-    """Deux tours : les PTR des services, puis le TXT _device-info des instances Apple trouvées
-    (c'est là que l'appareil annonce son modèle, « iPhone14,2 »)."""
-    if secondes <= 0:
-        return {}
+def _socket_5353():
+    """Socket de vrai interrogateur mDNS : port 5353 partagé (avahi peut déjà l'avoir) et groupe
+    multicast rejoint. iOS ne répond pas aux questions venues d'un port éphémère (constaté le
+    29/11 : iPhone et Watch muets, Linux et NAS bavards) ; il répond à une question sur 5353,
+    en multicast."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        sock.bind(("", PORT))
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                        struct.pack("4s4s", socket.inet_aton(GROUPE), socket.inet_aton("0.0.0.0")))
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 0)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+        return sock
+    except OSError:
+        sock.close()
+        return None
+
+
+def sonder_mdns(secondes: float) -> dict:
+    """Deux tours : les PTR des services, puis le TXT _device-info des instances Apple trouvées
+    (c'est là que l'appareil annonce son modèle, « iPhone14,2 »). Depuis le port 5353 si possible
+    (iOS répond), sinon depuis un port éphémère en unicast hérité (RFC 6762 §6.7)."""
+    if secondes <= 0:
+        return {}
+    sock = _socket_5353()
+    if sock is None:
+        logger.info("Port 5353 indisponible : sonde mDNS en unicast hérité (iOS peut ne pas répondre)")
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
         sock.bind(("", 0))
+    try:
         reponses = _interroger(sock, [(s, T_PTR) for s in SERVICES], secondes)
         apple = {_instance(e["donnees"], e["nom"])
                  for _, enr in reponses for e in enr

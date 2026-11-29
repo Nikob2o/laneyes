@@ -215,7 +215,11 @@ def _quick_scan_impl(network_cidr: str) -> dict:
             new_devices += 1
             nouveaux.append(device)
         else:
-            device.ip_address = ip
+            # Une IPv6 (globale ou fe80) ne remplace jamais une IPv4 connue : l'appareil a été
+            # vu (last_seen avance) mais garde son adresse. Le XPS passait sinon sous son IPv6
+            # globale les fois où son IPv4 n'était pas vue (régression V2.1, 29/11).
+            if not (":" in ip and device.ip_address and ":" not in device.ip_address):
+                device.ip_address = ip
             device.last_seen = scan_time
             device.is_online = True
             if hostname and not device.hostname:

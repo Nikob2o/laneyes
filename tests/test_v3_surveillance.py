@@ -243,3 +243,56 @@ def test_ntfy_sans_jeton_desactive_avec_la_raison(app, ajouter, client, monkeypa
     assert envois == [] and a["ntfy_configure"] is False
     assert "NTFY_TOKEN" in a["ntfy_raison"] and a["notifications"][0]["etat"] == "non_configure"
     assert client.post("/api/alertes/test").status_code == 503
+
+
+# --- V3.1 (29/11) : retours de la prod -------------------------------------------------------
+
+def test_une_ipv6_meme_globale_ne_remplace_pas_l_ipv4(app, ajouter, monkeypatch):
+    """Le XPS passait sous son IPv6 globale quand son IPv4 n'était pas vue à ce scan."""
+    from app import db, scanner
+    from app.models import Device
+    i = ajouter("9C:B6:D0:92:D9:71", "10.9.8.30", vu_il_y_a=1)
+    for ipv6 in ("2a01:cb19:818d:4900:652a:e502:4d97:15bc", "fe80::1"):
+        monkeypatch.setattr(scanner, "_discover_hosts", lambda cidr, ip=ipv6: [{"ip": ip, "mac": "9C:B6:D0:92:D9:71"}])
+        monkeypatch.setattr(scanner, "_resolve_hostname", lambda ip: "")
+        monkeypatch.setattr(scanner, "_get_mac_vendor", lambda mac: "")
+        with app.app_context():
+            scanner._quick_scan_impl("10.9.8.0/24")
+            d = db.session.get(Device, i)
+            assert d.ip_address == "10.9.8.30" and d.is_online
+            assert d.last_seen > maintenant() - timedelta(minutes=1)      # vu quand même
+
+
+def test_noms_mdns_nettoyes_et_faux_modele_afp_ignore():
+    from app.noms import T_PTR, T_TXT, nettoyer, resumer
+    assert nettoyer("rpi3-worker2 [b8:27:eb:59:94:d6]") == "rpi3-worker2"
+    assert nettoyer("Fonas(AFP)") == "Fonas" and nettoyer("iPhone de Léa") == "iPhone de Léa"
+    enr = [{"nom": "_workstation._tcp.local", "type": T_PTR,
+            "donnees": "Fonas [24:5e:be:61:9c:03]._workstation._tcp.local"},
+           {"nom": "Fonas(AFP)._device-info._tcp.local", "type": T_TXT, "donnees": {"model": "Xserve"}}]
+    r = resumer([("10.9.8.18", enr)])["10.9.8.18"]
+    assert r["nom"] == "Fonas" and r["modele"] is None
+    # Un vrai modèle Apple reste pris.
+    vrai = [{"nom": "Salon._device-info._tcp.local", "type": T_TXT, "donnees": {"model": "MacBookPro18,1"}},
+            {"nom": "_companion-link._tcp.local", "type": T_PTR, "donnees": "Salon._companion-link._tcp.local"}]
+    assert resumer([("10.9.8.40", vrai)])["10.9.8.40"]["modele"] == "MacBookPro18,1"
+
+
+def _paquet(flags, *rr):
+    return struct.pack("!HHHHHH", 0, flags, 0, len(rr), 0, 0) + b"".join(rr)
+
+
+def _a(nom, ip):
+    import socket
+    return _nom(nom) + struct.pack("!HHIH", 1, 1, 120, 4) + socket.inet_aton(ip)
+
+
+def test_attribution_des_reponses_mdns():
+    from app.noms import attribuer
+    rr = _a("tv-salon.local", "10.9.8.19")
+    assert attribuer("10.9.8.5", _paquet(0x0000, rr)) is None          # une question : ignorée
+    ip, enr = attribuer("10.9.8.5", _paquet(0x8400, rr))               # proxy de veille : l'A compte
+    assert ip == "10.9.8.19" and enr[0]["donnees"] == "10.9.8.19"
+    ip, _ = attribuer("10.9.8.5", _paquet(0x8400, rr, _a("autre.local", "10.9.8.20")))
+    assert ip == "10.9.8.5"                                            # ambigu : l'adresse source
+    assert attribuer("10.9.8.5", b"\x00\x00\x84") is None              # tronqué
