@@ -296,3 +296,27 @@ def test_attribution_des_reponses_mdns():
     ip, _ = attribuer("10.9.8.5", _paquet(0x8400, rr, _a("autre.local", "10.9.8.20")))
     assert ip == "10.9.8.5"                                            # ambigu : l'adresse source
     assert attribuer("10.9.8.5", b"\x00\x00\x84") is None              # tronqué
+
+
+def test_migration_nettoie_les_noms_et_modeles_mdns_deja_en_base(tmp_path, monkeypatch):
+    """Le nœud local ne se réinterroge pas : son nom d'avant V3.1 est nettoyé une fois en base."""
+    import sqlite3
+    chemin = tmp_path / "prod.db"
+    from config import Config
+    monkeypatch.setattr(Config, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{chemin}")
+    from app import create_app
+    create_app()                                        # base neuve, migrations passées
+    con = sqlite3.connect(chemin)
+    con.execute("DELETE FROM migrations WHERE nom = 'noms-mdns-nettoyes-2026-11'")
+    lignes_avant = [("E4:5F:01:22:62:3C", "10.9.8.50", "rpi4-worker [e4:5f:01:22:62:3c]", None),
+                    ("24:5E:BE:61:9C:03", "10.9.8.18", "Fonas", "Xserve"),
+                    ("3A:00:00:00:00:40", "10.9.8.40", "Salon", "MacBookPro18,1")]
+    con.executemany("INSERT INTO devices (mac_address, ip_address, mdns_nom, mdns_modele, is_online)"
+                    " VALUES (?,?,?,?,1)", lignes_avant)
+    con.commit()
+    con.close()
+    create_app()
+    lignes = dict((r[0], r[1:]) for r in sqlite3.connect(chemin).execute(
+        "SELECT ip_address, mdns_nom, mdns_modele FROM devices"))
+    assert lignes == {"10.9.8.50": ("rpi4-worker", None), "10.9.8.18": ("Fonas", None),
+                      "10.9.8.40": ("Salon", "MacBookPro18,1")}

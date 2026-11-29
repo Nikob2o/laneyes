@@ -51,6 +51,7 @@ def _migrer():
                 logger.info("Migration : colonne devices.%s ajoutée", nom)
         con.execute(text("CREATE TABLE IF NOT EXISTS migrations (nom VARCHAR(80) PRIMARY KEY, faite_le DATETIME)"))
     _migration_unique("os-nmap-peu-fiable-2026-11", _retirer_os_peu_fiable)
+    _migration_unique("noms-mdns-nettoyes-2026-11", _nettoyer_noms_mdns)
 
 
 def _migration_unique(nom, fonction):
@@ -63,6 +64,27 @@ def _migration_unique(nom, fonction):
         n = fonction(con)
         con.execute(text("INSERT INTO migrations (nom, faite_le) VALUES (:n, CURRENT_TIMESTAMP)"), {"n": nom})
         logger.info("Migration %s : %s ligne(s)", nom, n)
+
+
+def _nettoyer_noms_mdns(con) -> int:
+    """V3.1 : noms et modèles mDNS enregistrés avant le nettoyage. Le nœud local (rpi4-worker) ne
+    se réinterroge pas lui-même : son « rpi4-worker [e4:5f:…] » ne serait jamais réécrit. Le
+    « Xserve » de Netatalk sur le NAS non plus, tant qu'aucun vrai modèle ne le remplace."""
+    from sqlalchemy import text
+
+    from app.noms import FAUX_MODELES, nettoyer
+
+    n = 0
+    lignes = con.execute(text("SELECT id, mdns_nom, mdns_modele FROM devices "
+                              "WHERE mdns_nom IS NOT NULL OR mdns_modele IS NOT NULL")).fetchall()
+    for i, nom, modele in lignes:
+        propre = nettoyer(nom) if nom else nom
+        faux = bool(modele) and modele.strip().lower().split(",")[0] in FAUX_MODELES
+        if propre != nom or faux:
+            con.execute(text("UPDATE devices SET mdns_nom = :nom, mdns_modele = :modele WHERE id = :i"),
+                        {"nom": propre or None, "modele": None if faux else modele, "i": i})
+            n += 1
+    return n
 
 
 def _retirer_os_peu_fiable(con) -> int:
