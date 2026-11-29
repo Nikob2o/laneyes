@@ -388,6 +388,8 @@ textarea:focus { border-color: var(--accent); }
 .connexion-erreur { color: #f0a5a7; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(229, 72, 77, 0.4); }
 #session-etat form { display: inline; margin: 0; }
 
+.acces-auto { margin: 0; color: #f0a5a7; }
+
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
 }

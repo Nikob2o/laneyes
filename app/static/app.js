@@ -157,7 +157,7 @@ function celluleNom(d) {
 const STATUTS = { attente: "En attente", accepte: "Accepté", bloque: "Bloqué" };
 
 function puceStatut(d) {
-    if (d.statut === "bloque") return `<span class="puce-statut puce-bloque">Bloqué</span>`;
+    if (d.statut === "bloque") return `<span class="puce-statut puce-bloque">${d.statut_auto ? "Bloqué (auto)" : "Bloqué"}</span>`;
     if (d.statut === "attente" && d.reseau === "maison") return `<span class="puce-statut">En attente</span>`;
     return "";
 }
@@ -539,13 +539,14 @@ const RESULTATS = { ok: "appliqué", sans_ha: "voulu, Home Assistant non configu
                     entite_absente: "voulu, pas encore d'interrupteur Livebox", echec: "échec",
                     rien_a_faire: "déjà en place" };
 const ORIGINES = { fiche: "depuis la fiche", ntfy: "depuis la notification", auto: "automatique",
-                   migration: "migration" };
+                   strict: "auto (mode strict)", migration: "migration" };
 
 async function chargerAcces(d) {
     const bloc = $("#fiche-acces");
     bloc.hidden = d.reseau !== "maison";
     if (bloc.hidden) return;
     $$("[data-statut]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.statut === d.statut)));
+    $("#fiche-acces-auto").hidden = !(d.statut === "bloque" && d.statut_auto);
     const reel = $("#fiche-acces-reel");
     reel.textContent = "Lecture de Home Assistant…";
     let a;
@@ -595,7 +596,7 @@ async function chargerSession() {
 // --- Alertes (V3) -----------------------------------------------------------
 
 const GENRES = { nouveau: "Nouvel appareil", resume: "Nouveaux appareils", absent: "Absent", retour: "De retour",
-                 ports: "Ports", test: "Test" };
+                 ports: "Ports", test: "Test", strict: "Mode strict" };
 const ETATS = { envoyee: "envoyée", silence: "retenue (silence)", echec: "échec d'envoi", non_configure: "ntfy non configuré" };
 
 async function chargerAlertes() {
@@ -605,6 +606,12 @@ async function chargerAlertes() {
         ? `<span class="point point-enligne" aria-hidden="true"></span>Envoi vers <span class="mono">${esc(a.ntfy_cible)}</span>`
         : `<span class="point point-horsligne" aria-hidden="true"></span>${esc(a.ntfy_raison)}`;
     $("#alertes-silence").checked = a.silence;
+    $("#alertes-strict").checked = a.mode_strict;
+    const ex = a.strict_exclusions;
+    $("#alertes-strict-exclusions").textContent =
+        `Jamais bloqués d'office : le cluster et les IPv6 seules, les ${ex.noeuds} nœuds k3s, la passerelle ` +
+        `(${ex.passerelles.join(", ") || "—"})` + (ex.macs.length ? `, et ${ex.macs.length} bail(s) fixe(s)` : "") +
+        `. Au-delà de ${a.strict_suspendu_au_dela} nouveaux appareils dans un même scan, le mode strict se suspend pour ce scan.`;
     $("#alertes-test").disabled = !a.ntfy_configure;
     $("#alertes-regles").textContent =
         `Un nouvel appareil du réseau Maison : une alerte par appareil et par 24 h, résumée au-delà de ${a.resume_au_dela} en un scan. ` +
@@ -877,6 +884,17 @@ $("#alertes-silence").addEventListener("change", async (ev) => {
         await api("/api/alertes/silence", { method: "POST", body: JSON.stringify({ actif: ev.target.checked }) });
         annoncer(ev.target.checked ? "Silence : les alertes sont consignées mais pas envoyées." : "Alertes réactivées.");
     } catch (e) { ev.target.checked = !ev.target.checked; annoncer("Modification impossible.", true); }
+});
+$("#alertes-strict").addEventListener("change", async (ev) => {
+    const actif = ev.target.checked;
+    if (actif && !confirm("Activer le mode strict ? Chaque NOUVEL appareil de la maison perdra son accès Internet jusqu'à ce que vous l'acceptiez.")) {
+        ev.target.checked = false;
+        return;
+    }
+    try {
+        await api("/api/alertes/mode-strict", { method: "POST", body: JSON.stringify({ actif }) });
+        annoncer(actif ? "Mode strict activé : les nouveaux appareils seront bloqués d'office." : "Mode strict désactivé.");
+    } catch (e) { ev.target.checked = !actif; if (!(e.corps && e.corps.connexion)) annoncer("Modification impossible.", true); }
 });
 $("#alertes-test").addEventListener("click", async () => {
     try { await api("/api/alertes/test", { method: "POST" }); annoncer("Notification de test envoyée."); }

@@ -142,6 +142,12 @@
                         <span><span class="interrupteur-titre">Silence</span>
                         <span class="petit">Les alertes restent consignées ici, mais ne partent plus vers ntfy.</span></span>
                     </label>
+                    <label class="interrupteur">
+                        <input type="checkbox" id="alertes-strict">
+                        <span><span class="interrupteur-titre">Mode strict</span>
+                        <span class="petit">Un nouvel appareil de la maison est bloqué d'office (accès Internet coupé) jusqu'à ce que vous l'acceptiez. Désactivé par défaut.</span>
+                        <span class="petit discret" id="alertes-strict-exclusions"></span></span>
+                    </label>
                     <p class="secondaire petit alertes-regles" id="alertes-regles"></p>
                 </div>
                 <div class="carte">
@@ -242,6 +248,7 @@
             <button type="button" data-statut="accepte" aria-pressed="false">Accepté</button>
             <button type="button" data-statut="bloque" aria-pressed="false">Bloqué</button>
         </div>
+        <p class="petit acces-auto" id="fiche-acces-auto" hidden>Bloqué automatiquement par le mode strict, à sa première apparition. « Accepté » rétablit son accès.</p>
         <p class="petit secondaire">« En attente » ne bloque rien : l'appareil est seulement signalé. « Bloqué » coupe son accès Internet sur la Livebox, par Home Assistant ; il garde le réseau de la maison.</p>
         <p class="etat-ligne acces-reel" id="fiche-acces-reel"></p>
         <div id="fiche-gestes"></div>

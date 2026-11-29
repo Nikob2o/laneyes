@@ -59,6 +59,7 @@ def _migrer():
         "mdns_modele": "ALTER TABLE devices ADD COLUMN mdns_modele VARCHAR(255)",
         "statut": "ALTER TABLE devices ADD COLUMN statut VARCHAR(10) NOT NULL DEFAULT 'attente'",
         "statut_le": "ALTER TABLE devices ADD COLUMN statut_le DATETIME",
+        "statut_auto": "ALTER TABLE devices ADD COLUMN statut_auto BOOLEAN NOT NULL DEFAULT 0",
     }
     with db.engine.begin() as con:
         for nom, sql in ajouts.items():

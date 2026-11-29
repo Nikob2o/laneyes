@@ -35,6 +35,10 @@ class Config:
     # Tests et poste de dev seulement : écritures permises en boucle locale sans mot de passe
     LANEYES_ECRITURE_LOCALE = os.environ.get("LANEYES_ECRITURE_LOCALE", "0") == "1"
     COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") == "1"
+    # V4.1 mode strict : MAC jamais auto-bloquées (baux fixes de Pi-hole, renseignés par ops),
+    # séparées par des virgules ; au-delà de N nouveaux dans un scan, le mode strict se suspend
+    LANEYES_STRICT_EXCLURE = os.environ.get("LANEYES_STRICT_EXCLURE", "")
+    STRICT_SUSPENDU_AU_DELA = int(os.environ.get("STRICT_SUSPENDU_AU_DELA", "5"))
     # Si posée, les écritures exigent l'en-tête X-Laneyes-Ingress ajouté par l'ingress
     LANEYES_INGRESS_SECRET = os.environ.get("LANEYES_INGRESS_SECRET", "")
     # Sonde mDNS à chaque scan rapide (0 = désactivée), durée d'écoute en secondes

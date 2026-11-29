@@ -38,6 +38,7 @@ class Device(db.Model):
     # V4 : statut voulu. « attente » ne bloque rien : l'appareil est seulement signalé.
     statut = db.Column(db.String(10), nullable=False, default="attente", server_default="attente")
     statut_le = db.Column(db.DateTime)
+    statut_auto = db.Column(db.Boolean, nullable=False, default=False, server_default="0")  # bloqué par le mode strict
 
     scans = db.relationship("ScanRecord", backref="device", lazy="dynamic")
 
@@ -67,6 +68,7 @@ class Device(db.Model):
             "mdns_modele": self.mdns_modele,
             "statut": self.statut or "attente",
             "statut_le": self.statut_le.isoformat() if self.statut_le else None,
+            "statut_auto": bool(self.statut_auto),
         }
 
 
@@ -142,7 +144,7 @@ class Geste(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     device_id = db.Column(db.Integer, db.ForeignKey("devices.id"), nullable=False, index=True)
     statut = db.Column(db.String(10), nullable=False)       # attente, accepte, bloque
-    origine = db.Column(db.String(10), nullable=False)      # fiche, ntfy, auto, migration
+    origine = db.Column(db.String(10), nullable=False)      # fiche, ntfy, auto, strict, migration
     client = db.Column(db.String(64))                       # adresse du client (X-Forwarded-For sinon TCP)
     resultat = db.Column(db.String(20), nullable=False)     # ok, sans_ha, entite_absente, echec, rien_a_faire
     etat_ha = db.Column(db.String(20))                      # on, off, unavailable… relu après le geste

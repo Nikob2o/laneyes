@@ -348,3 +348,93 @@ def test_migration_statuts_initiaux(tmp_path, monkeypatch):
     create_app()
     statuts = dict(sqlite3.connect(chemin).execute("SELECT ip_address, statut FROM devices"))
     assert statuts == {"10.9.8.1": "accepte", "10.9.8.2": "accepte", "10.9.8.3": "attente"}
+
+
+# --- V4.1 : mode strict -----------------------------------------------------------------------
+
+@pytest.fixture
+def strict(app, client, fausse_ha, cle_actions, monkeypatch):
+    from app import alertes, kube
+    app.config.update(NTFY_URL="http://ntfy.test", NTFY_TOKEN="tk")
+    monkeypatch.setattr(kube, "instantane", lambda *a, **k: {"disponible": True, "pods": [], "noeuds": [
+        {"nom": "rpi4-worker", "ips": ["10.9.8.50"], "control_plane": False}]})
+    envois = []
+    monkeypatch.setattr(alertes, "_poster", lambda *a: envois.append(a))
+    assert client.post("/api/alertes/mode-strict", json={"actif": True}).get_json()["mode_strict"] is True
+    return envois
+
+
+def _scan(app, *ids):
+    from app import alertes
+    with app.app_context():
+        alertes.apres_scan_rapide(list(ids), set())
+
+
+def test_mode_strict_desactive_par_defaut(app, ajouter, fausse_ha, client):
+    fausse_ha.ajouter("AA:BB:CC:00:00:01", "switch.x_acces_internet")
+    assert client.get("/api/alertes").get_json()["mode_strict"] is False
+    i = _appareil(app, ajouter)
+    _scan(app, i)
+    assert client.get(f"/api/devices/{i}").get_json()["statut"] == "attente"
+    assert fausse_ha.etats["switch.x_acces_internet"] == "on"
+
+
+def test_mode_strict_bloque_d_office_et_propose_accepter(app, ajouter, fausse_ha, strict, client):
+    fausse_ha.ajouter("AA:BB:CC:00:00:01", "switch.x_acces_internet")
+    i = _appareil(app, ajouter)
+    _scan(app, i)
+    d = client.get(f"/api/devices/{i}").get_json()
+    assert (d["statut"], d["statut_auto"]) == ("bloque", True)
+    assert fausse_ha.etats["switch.x_acces_internet"] == "off"
+    assert client.get(f"/api/devices/{i}/acces").get_json()["gestes"][0]["origine"] == "strict"
+    titre, message, _, _, _, actions = strict[0]
+    assert titre.startswith("Nouvel appareil bloqué automatiquement") and "Accepter le rétablit" in message
+    assert [a["label"] for a in actions] == ["Accepter"]
+    # Nicolas l'accepte depuis la fiche : le drapeau « auto » tombe, l'accès revient.
+    client.post(f"/api/devices/{i}/statut", json={"statut": "accepte"})
+    d = client.get(f"/api/devices/{i}").get_json()
+    assert (d["statut"], d["statut_auto"]) == ("accepte", False)
+    assert fausse_ha.etats["switch.x_acces_internet"] == "on"
+
+
+@pytest.mark.parametrize("mac,ip", [
+    ("AA:BB:CC:00:00:50", "10.9.8.50"),     # nœud k3s
+    ("AA:BB:CC:00:00:FE", "10.9.8.1"),      # passerelle
+    ("AA:BB:CC:00:00:42", "10.42.1.9"),     # cluster
+    ("AA:BB:CC:00:00:66", "fe80::66"),      # IPv6 seule
+    ("DE:AD:BE:EF:00:01", "10.9.8.60"),     # bail fixe (liste d'exclusion)
+])
+def test_mode_strict_ne_bloque_jamais_les_exclus(app, ajouter, strict, client, mac, ip):
+    app.config["LANEYES_STRICT_EXCLURE"] = "de-ad-be-ef-00-01, 11:22:33:44:55:66"
+    i = ajouter(mac, ip)
+    _scan(app, i)
+    assert client.get(f"/api/devices/{i}").get_json()["statut"] == "attente"
+
+
+def test_garde_fou_au_dela_de_cinq_nouveaux(app, ajouter, fausse_ha, strict, client):
+    ids = [ajouter(f"AA:BB:CC:00:01:{k:02X}", f"10.9.8.{100 + k}") for k in range(6)]
+    _scan(app, *ids)
+    assert {client.get(f"/api/devices/{i}").get_json()["statut"] for i in ids} == {"attente"}
+    assert strict[0][0] == "Mode strict suspendu pour ce scan" and "6 nouveaux" in strict[0][1]
+    assert not [a for a in fausse_ha.appels if a[0] == "POST"]
+
+
+def test_mode_strict_sans_interrupteur_puis_apparition(app, ajouter, fausse_ha, strict, client):
+    from app import ha, statuts
+    i = _appareil(app, ajouter)
+    _scan(app, i)
+    d = client.get(f"/api/devices/{i}").get_json()
+    assert (d["statut"], d["statut_auto"]) == ("bloque", True)
+    assert client.get(f"/api/devices/{i}/acces").get_json()["gestes"][0]["resultat"] == "entite_absente"
+    fausse_ha.ajouter("AA:BB:CC:00:00:01", "switch.x_acces_internet")
+    ha.vider_cache()
+    with app.app_context():
+        assert statuts.reappliquer() == 1
+    assert fausse_ha.etats["switch.x_acces_internet"] == "off"
+    assert client.get(f"/api/devices/{i}").get_json()["statut_auto"] is True      # reste « auto »
+
+
+def test_interrupteur_du_mode_strict_est_une_ecriture(app, client, mot_de_passe):
+    r = client.post("/api/alertes/mode-strict", json={"actif": True}, base_url=BASE, headers=ORIGINE,
+                    environ_base={"REMOTE_ADDR": "192.168.42.51"})
+    assert r.status_code == 401

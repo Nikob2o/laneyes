@@ -53,7 +53,8 @@ def _actions(device_id):
     device = db.session.get(Device, device_id)
     if device is None or classer(device.ip_address) != "maison":
         return []
-    gestes = [("accepte", "Accepter")] + ([("bloque", "Bloquer")] if ha.configure() else [])
+    peut_bloquer = ha.configure() and device.statut != "bloque"  # déjà bloqué (mode strict) : Accepter seul
+    gestes = [("accepte", "Accepter")] + ([("bloque", "Bloquer")] if peut_bloquer else [])
     return [{"action": "http", "label": libelle, "url": f"{base}/api/actions", "method": "POST",
              "headers": {"Authorization": "Bearer " + jetons.creer(geste, device.id, device.mac_address)},
              "clear": True} for geste, libelle in gestes]
@@ -136,9 +137,28 @@ def apres_scan_rapide(nouveaux_ids: list[int], macs_vus: set[str]) -> list[Notif
     envoyees = []
     maintenant = _maintenant()
 
+    # 0. Mode strict (V4.1) : un nouvel appareil de la maison est bloqué d'office, sauf exclusions,
+    # et sauf scan aberrant (plus de STRICT_SUSPENDU_AU_DELA nouveaux d'un coup).
+    bloques_auto = set()
+    nouveaux = Device.query.filter(Device.id.in_(nouveaux_ids)).all() if nouveaux_ids else []
+    from app import statuts
+    if statuts.mode_strict() and nouveaux:
+        maison = [d for d in nouveaux if classer(d.ip_address) == "maison"]
+        if len(maison) > cfg.get("STRICT_SUSPENDU_AU_DELA", 5):
+            envoyees.append(envoyer("strict", "Mode strict suspendu pour ce scan",
+                                    f"{len(maison)} nouveaux appareils d'un coup (box changée, scan aberrant ?) : "
+                                    "aucun n'a été bloqué, ils restent en attente."))
+        else:
+            from app import kube
+            suggestions = kube.noms_suggeres(kube.instantane())
+            for d in maison:
+                if statuts.exclusion_strict(d, suggestions) is None:
+                    statuts.appliquer(d, "bloque", "strict")
+                    bloques_auto.add(d.id)
+
     # 1. Nouveaux appareils, Maison seulement ; une alerte par MAC et par 24 h.
     candidats = []
-    for d in Device.query.filter(Device.id.in_(nouveaux_ids)).all() if nouveaux_ids else []:
+    for d in nouveaux:
         if classer(d.ip_address) != "maison":
             continue
         if d.alerte_nouveau_le and maintenant - d.alerte_nouveau_le < timedelta(hours=24):
@@ -156,10 +176,14 @@ def apres_scan_rapide(nouveaux_ids: list[int], macs_vus: set[str]) -> list[Notif
     else:
         for d in candidats:
             nom, _ = nom_et_source(d)
-            envoyees.append(envoyer("nouveau", f"Nouvel appareil : {nom}",
-                                    f"IP {d.ip_address} · MAC {d.mac_address}" +
-                                    (f" · {d.vendor}" if d.vendor else ""),
-                                    device_id=d.id, priorite=4))
+            detail = f"IP {d.ip_address} · MAC {d.mac_address}" + (f" · {d.vendor}" if d.vendor else "")
+            if d.id in bloques_auto:
+                envoyees.append(envoyer("nouveau", f"Nouvel appareil bloqué automatiquement : {nom}",
+                                        detail + "\nMode strict : accès Internet coupé. Accepter le rétablit.",
+                                        device_id=d.id, priorite=4))
+            else:
+                envoyees.append(envoyer("nouveau", f"Nouvel appareil : {nom}", detail,
+                                        device_id=d.id, priorite=4))
 
     # 2. Appareils surveillés : absents N scans d'affilée, puis de retour. Un scan qui ne voit
     # personne est une panne du scan (réseau, nmap), pas l'absence de tous : il ne compte pas.

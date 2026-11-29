@@ -551,6 +551,10 @@ def api_alertes():
         "ntfy_cible": f"{cfg.get('NTFY_URL', '').rstrip('/')}/{cfg.get('NTFY_TOPIC')}" if cfg.get("NTFY_URL") else None,
         "silence": alertes.silence(),
         "seuil_absences": cfg.get("ALERTE_ABSENCES", 3),
+        "mode_strict": statuts.mode_strict(),
+        "strict_suspendu_au_dela": cfg.get("STRICT_SUSPENDU_AU_DELA", 5),
+        "strict_exclusions": {"passerelles": sorted(statuts.passerelles()), "macs": sorted(statuts.macs_exclues()),
+                              "noeuds": len({s["nom"] for s in suggestions.values()})},  # IPv4 et IPv6 : un nœud
         "resume_au_dela": cfg.get("ALERTE_RESUME_AU_DELA", 5),
         "surveilles": [{**_dict(d, suggestions)} for d in surveilles],
         "suggestions": _suggestions_de_surveillance(suggestions),
@@ -706,3 +710,11 @@ def api_actions():
     if geste.resultat not in ("ok", "rien_a_faire"):
         texte += f" (voulu ; Home Assistant : {geste.resultat})"
     return jsonify({"message": texte, "resultat": geste.resultat})
+
+
+@main.route("/api/alertes/mode-strict", methods=["POST"])
+@ecriture
+def api_mode_strict():
+    """V4.1 : désactivé par défaut ; c'est Nicolas qui l'active."""
+    statuts.regler_mode_strict(bool((request.get_json(silent=True) or {}).get("actif")))
+    return jsonify({"mode_strict": statuts.mode_strict()})

@@ -29,6 +29,10 @@ def appliquer(device: Device, statut: str, origine: str, client: str | None = No
     if classer(device.ip_address) != "maison" and statut == "bloque":
         raise ValueError("seul un appareil du réseau Maison peut être bloqué")
     device.statut, device.statut_le = statut, _maintenant()
+    if origine == "strict":
+        device.statut_auto = True
+    elif origine in ("fiche", "ntfy"):
+        device.statut_auto = False  # un geste d'une personne remplace le blocage automatique
     resultat, etat_ha, detail = "rien_a_faire", None, None
     if not ha.configure():
         resultat, detail = "sans_ha", "Home Assistant n'est pas configuré (HA_URL, HA_TOKEN)"
@@ -94,3 +98,54 @@ def etat_reel(device: Device) -> dict:
         return {"entite": None, "etat": None, "ecart": False, "raison": f"Home Assistant injoignable ({e})"[:200]}
     ecart = (device.statut == "bloque") != (etat_ha == "off") if etat_ha in ("on", "off") else False
     return {"entite": entite, "etat": etat_ha, "ecart": ecart, "raison": None}
+
+
+# --- V4.1 : mode strict ------------------------------------------------------------------------
+
+def mode_strict() -> bool:
+    from app.models import Reglage
+    r = db.session.get(Reglage, "mode_strict")
+    return bool(r and r.valeur == "1")
+
+
+def regler_mode_strict(actif: bool):
+    from app.models import Reglage
+    r = db.session.get(Reglage, "mode_strict") or Reglage(cle="mode_strict")
+    r.valeur = "1" if actif else "0"
+    db.session.add(r)
+    db.session.commit()
+
+
+def macs_exclues() -> set:
+    from flask import current_app
+    brut = current_app.config.get("LANEYES_STRICT_EXCLURE") or ""
+    return {m.strip().upper().replace("-", ":") for m in brut.split(",") if m.strip()}
+
+
+def passerelles() -> set:
+    """La .1 du réseau Maison, et la passerelle par défaut quand elle se lit (ip route)."""
+    import ipaddress
+    import subprocess
+
+    from app.reseaux import maison
+    out = {str(r.network_address + 1) for r in maison() if r.num_addresses > 2}
+    try:
+        route = subprocess.check_output(["ip", "route", "show", "default"], text=True, timeout=3).split()
+        if "via" in route:
+            out.add(str(ipaddress.ip_address(route[route.index("via") + 1])))
+    except Exception:
+        pass
+    return out
+
+
+def exclusion_strict(device: Device, suggestions: dict) -> str | None:
+    """Pourquoi cet appareil n'est jamais auto-bloqué, ou None."""
+    if classer(device.ip_address) != "maison":
+        return "hors du réseau Maison (cluster, IPv6 seule)"
+    if device.ip_address in suggestions:
+        return "nœud k3s"
+    if device.ip_address in passerelles():
+        return "passerelle"
+    if (device.mac_address or "").upper() in macs_exclues():
+        return "bail fixe (liste d'exclusion)"
+    return None
