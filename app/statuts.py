@@ -8,6 +8,7 @@ configuré, entité absente, panne) : il le sera quand l'entité apparaîtra (`r
 Chaque geste est consigné (table gestes).
 """
 import logging
+import re
 from datetime import datetime, timezone
 
 from app import db, ha
@@ -26,8 +27,9 @@ def appliquer(device: Device, statut: str, origine: str, client: str | None = No
     """Enregistre le statut voulu, puis tente de l'appliquer dans Home Assistant."""
     if statut not in STATUTS:
         raise ValueError(statut)
-    if classer(device.ip_address) != "maison" and statut == "bloque":
-        raise ValueError("seul un appareil du réseau Maison peut être bloqué")
+    if classer(device.ip_address) == "cluster" and statut == "bloque":
+        # Un appareil se reconnaît à sa MAC : une IPv6 seule se bloque aussi. Pas le cluster.
+        raise ValueError("un pod du cluster ne se bloque pas")
     device.statut, device.statut_le = statut, _maintenant()
     if origine == "strict":
         device.statut_auto = True
@@ -116,36 +118,31 @@ def regler_mode_strict(actif: bool):
     db.session.commit()
 
 
-def macs_exclues() -> set:
+def baux_fixes() -> dict:
+    """{MAC: IP ou None} depuis LANEYES_BAUX_FIXES (« MAC=IP » ou « MAC »)."""
     from flask import current_app
-    brut = current_app.config.get("LANEYES_STRICT_EXCLURE") or ""
-    return {m.strip().upper().replace("-", ":") for m in brut.split(",") if m.strip()}
-
-
-def passerelles() -> set:
-    """La .1 du réseau Maison, et la passerelle par défaut quand elle se lit (ip route)."""
-    import ipaddress
-    import subprocess
-
-    from app.reseaux import maison
-    out = {str(r.network_address + 1) for r in maison() if r.num_addresses > 2}
-    try:
-        route = subprocess.check_output(["ip", "route", "show", "default"], text=True, timeout=3).split()
-        if "via" in route:
-            out.add(str(ipaddress.ip_address(route[route.index("via") + 1])))
-    except Exception:
-        pass
+    out = {}
+    for morceau in (current_app.config.get("LANEYES_BAUX_FIXES") or "").split(","):
+        mac, _, ip = morceau.strip().partition("=")
+        mac = mac.strip().upper().replace("-", ":")
+        if re.fullmatch(r"[0-9A-F]{2}(:[0-9A-F]{2}){5}", mac):
+            out[mac] = ip.strip() or None
     return out
 
 
-def exclusion_strict(device: Device, suggestions: dict) -> str | None:
-    """Pourquoi cet appareil n'est jamais auto-bloqué, ou None."""
-    if classer(device.ip_address) != "maison":
-        return "hors du réseau Maison (cluster, IPv6 seule)"
-    if device.ip_address in suggestions:
-        return "nœud k3s"
-    if device.ip_address in passerelles():
-        return "passerelle"
-    if (device.mac_address or "").upper() in macs_exclues():
-        return "bail fixe (liste d'exclusion)"
+def exclusion_strict(device: Device) -> str | None:
+    """Pourquoi ce NOUVEL appareil n'est pas bloqué d'office, ou None. Précision de Nicolas
+    (29/11) : un appareil se reconnaît à sa MAC, jamais à son IP. Une MAC inconnue qui prend une
+    IP fixe, celle d'un nœud ou de la passerelle est bloquée comme les autres."""
+    if classer(device.ip_address) == "cluster":
+        return "pod du cluster"
+    if (device.mac_address or "").upper() in baux_fixes():
+        return "bail fixe de Pi-hole"
     return None
+
+
+def usurpations(vus: list[tuple[str, str]]) -> list[tuple[str, str, str]]:
+    """(IP, MAC vue, MAC du bail) pour chaque IP de bail fixe qui répond avec une autre MAC."""
+    par_ip = {ip: mac for mac, ip in baux_fixes().items() if ip}
+    return [(ip, mac.upper(), par_ip[ip]) for ip, mac in vus
+            if ip in par_ip and mac and mac.upper() != par_ip[ip]]

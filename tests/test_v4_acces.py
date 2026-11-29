@@ -146,9 +146,11 @@ def test_panne_de_home_assistant(app, ajouter, fausse_ha, client):
     assert r["geste"]["resultat"] == "echec" and "connexion refusée" in r["geste"]["detail"]
 
 
-def test_on_ne_bloque_pas_hors_maison(app, ajouter, fausse_ha, client):
-    i = ajouter("AA:BB:CC:00:00:09", "fe80::9")
-    assert client.post(f"/api/devices/{i}/statut", json={"statut": "bloque"}).status_code == 400
+def test_on_ne_bloque_pas_un_pod_mais_une_ipv6_seule_oui(app, ajouter, fausse_ha, client):
+    pod = ajouter("AA:BB:CC:00:00:42", "10.42.1.9")
+    assert client.post(f"/api/devices/{pod}/statut", json={"statut": "bloque"}).status_code == 400
+    v6 = ajouter("AA:BB:CC:00:00:09", "fe80::9")
+    assert client.post(f"/api/devices/{v6}/statut", json={"statut": "bloque"}).status_code == 200
 
 
 def test_statut_inconnu(app, ajouter, client):
@@ -398,17 +400,47 @@ def test_mode_strict_bloque_d_office_et_propose_accepter(app, ajouter, fausse_ha
 
 
 @pytest.mark.parametrize("mac,ip", [
-    ("AA:BB:CC:00:00:50", "10.9.8.50"),     # nœud k3s
-    ("AA:BB:CC:00:00:FE", "10.9.8.1"),      # passerelle
-    ("AA:BB:CC:00:00:42", "10.42.1.9"),     # cluster
+    ("AA:BB:CC:00:00:50", "10.9.8.50"),     # MAC inconnue sur l'IP d'un nœud
+    ("AA:BB:CC:00:00:FE", "10.9.8.1"),      # MAC inconnue sur la passerelle
+    ("AA:BB:CC:00:00:02", "10.9.8.2"),      # MAC inconnue sur une IP fixe
     ("AA:BB:CC:00:00:66", "fe80::66"),      # IPv6 seule
-    ("DE:AD:BE:EF:00:01", "10.9.8.60"),     # bail fixe (liste d'exclusion)
 ])
-def test_mode_strict_ne_bloque_jamais_les_exclus(app, ajouter, strict, client, mac, ip):
-    app.config["LANEYES_STRICT_EXCLURE"] = "de-ad-be-ef-00-01, 11:22:33:44:55:66"
+def test_mode_strict_ne_regarde_que_la_mac(app, ajouter, strict, client, mac, ip):
+    """Précision de Nicolas : aucune exemption par IP."""
+    i = ajouter(mac, ip)
+    _scan(app, i)
+    assert client.get(f"/api/devices/{i}").get_json()["statut"] == "bloque"
+
+
+@pytest.mark.parametrize("mac,ip", [
+    ("AA:BB:CC:00:00:42", "10.42.1.9"),     # cluster : hors champ
+    ("DE:AD:BE:EF:00:01", "10.9.8.60"),     # bail fixe de Pi-hole
+])
+def test_mode_strict_exemptions(app, ajouter, strict, client, mac, ip):
+    app.config["LANEYES_BAUX_FIXES"] = "de-ad-be-ef-00-01=10.9.8.18, 11:22:33:44:55:66"
     i = ajouter(mac, ip)
     _scan(app, i)
     assert client.get(f"/api/devices/{i}").get_json()["statut"] == "attente"
+
+
+def test_alerte_usurpation_mode_strict_ou_non(app, ajouter, fausse_ha, client, monkeypatch):
+    from app import alertes
+    app.config.update(NTFY_URL="http://ntfy.test", NTFY_TOKEN="tk",
+                      LANEYES_BAUX_FIXES="24:5E:BE:61:9C:03=10.9.8.18")
+    envois = []
+    monkeypatch.setattr(alertes, "_poster", lambda *a: envois.append(a))
+    ajouter("24:5E:BE:61:9C:03", "10.9.8.99", nom="NAS")                 # le titulaire du bail
+    intrus = ajouter("66:66:66:66:66:66", "10.9.8.18")
+    vus = [("10.9.8.18", "66:66:66:66:66:66"), ("10.9.8.99", "24:5E:BE:61:9C:03")]
+    with app.app_context():
+        alertes.apres_scan_rapide([], set(), vus)
+        alertes.apres_scan_rapide([], set(), vus)                          # une fois par 24 h
+        alertes.apres_scan_rapide([], set(), [("10.9.8.18", "24:5E:BE:61:9C:03")])   # le vrai : rien
+    assert len(envois) == 1
+    titre, message, _, priorite, clic, _ = envois[0]
+    assert titre == "Usurpation possible de NAS" and priorite == 5
+    assert "IP 10.9.8.18 (bail fixe de 24:5E:BE:61:9C:03) vue avec la MAC 66:66:66:66:66:66" in message
+    assert clic is None or clic.endswith(f"/appareil/{intrus}")
 
 
 def test_garde_fou_au_dela_de_cinq_nouveaux(app, ajouter, fausse_ha, strict, client):

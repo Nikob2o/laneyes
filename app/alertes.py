@@ -10,6 +10,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from flask import current_app
+from sqlalchemy import func
 
 from app import db
 from app.models import Device, Notification, PortEvent, Reglage
@@ -130,7 +131,7 @@ def nom_et_source(device, suggestions=None) -> tuple[str, str]:
 
 # --- Après un scan rapide ---------------------------------------------------
 
-def apres_scan_rapide(nouveaux_ids: list[int], macs_vus: set[str]) -> list[Notification]:
+def apres_scan_rapide(nouveaux_ids: list[int], macs_vus: set[str], vus: list | None = None) -> list[Notification]:
     """Alertes du scan : nouveaux appareils de la maison (anti-rafale), surveillés absents ou
     revenus. Le cluster n'est jamais concerné (il n'est pas enregistré, et filtré par sécurité)."""
     cfg = current_app.config
@@ -143,23 +144,36 @@ def apres_scan_rapide(nouveaux_ids: list[int], macs_vus: set[str]) -> list[Notif
     nouveaux = Device.query.filter(Device.id.in_(nouveaux_ids)).all() if nouveaux_ids else []
     from app import statuts
     if statuts.mode_strict() and nouveaux:
-        maison = [d for d in nouveaux if classer(d.ip_address) == "maison"]
-        if len(maison) > cfg.get("STRICT_SUSPENDU_AU_DELA", 5):
+        concernes = [d for d in nouveaux if statuts.exclusion_strict(d) is None]
+        if len(concernes) > cfg.get("STRICT_SUSPENDU_AU_DELA", 5):
             envoyees.append(envoyer("strict", "Mode strict suspendu pour ce scan",
-                                    f"{len(maison)} nouveaux appareils d'un coup (box changée, scan aberrant ?) : "
+                                    f"{len(concernes)} nouveaux appareils d'un coup (box changée, scan aberrant ?) : "
                                     "aucun n'a été bloqué, ils restent en attente."))
         else:
-            from app import kube
-            suggestions = kube.noms_suggeres(kube.instantane())
-            for d in maison:
-                if statuts.exclusion_strict(d, suggestions) is None:
-                    statuts.appliquer(d, "bloque", "strict")
-                    bloques_auto.add(d.id)
+            for d in concernes:
+                statuts.appliquer(d, "bloque", "strict")
+                bloques_auto.add(d.id)
+
+    # 0 bis. Usurpation possible (V4.1) : une IP de bail fixe qui répond avec une autre MAC,
+    # mode strict actif ou non. Une alerte par couple (IP, MAC) et par 24 h.
+    for ip, mac, mac_bail in statuts.usurpations(vus or []):
+        depuis = _maintenant() - timedelta(hours=24)
+        deja = Notification.query.filter(
+            Notification.genre == "usurpation", Notification.envoyee_le >= depuis,
+            Notification.message.contains(f"MAC {mac}"), Notification.message.contains(f"IP {ip} ")).first()
+        if deja:
+            continue
+        titulaire = Device.query.filter(func.upper(Device.mac_address) == mac_bail).first()
+        nom = nom_et_source(titulaire)[0] if titulaire else ip
+        intrus = Device.query.filter(func.upper(Device.mac_address) == mac).first()
+        envoyees.append(envoyer("usurpation", f"Usurpation possible de {nom}",
+                                f"IP {ip} (bail fixe de {mac_bail}) vue avec la MAC {mac}.",
+                                device_id=intrus.id if intrus else None, priorite=5))
 
     # 1. Nouveaux appareils, Maison seulement ; une alerte par MAC et par 24 h.
     candidats = []
     for d in nouveaux:
-        if classer(d.ip_address) != "maison":
+        if classer(d.ip_address) != "maison" and d.id not in bloques_auto:
             continue
         if d.alerte_nouveau_le and maintenant - d.alerte_nouveau_le < timedelta(hours=24):
             continue

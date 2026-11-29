@@ -596,7 +596,7 @@ async function chargerSession() {
 // --- Alertes (V3) -----------------------------------------------------------
 
 const GENRES = { nouveau: "Nouvel appareil", resume: "Nouveaux appareils", absent: "Absent", retour: "De retour",
-                 ports: "Ports", test: "Test", strict: "Mode strict" };
+                 ports: "Ports", test: "Test", strict: "Mode strict", usurpation: "Usurpation" };
 const ETATS = { envoyee: "envoyée", silence: "retenue (silence)", echec: "échec d'envoi", non_configure: "ntfy non configuré" };
 
 async function chargerAlertes() {
@@ -607,11 +607,10 @@ async function chargerAlertes() {
         : `<span class="point point-horsligne" aria-hidden="true"></span>${esc(a.ntfy_raison)}`;
     $("#alertes-silence").checked = a.silence;
     $("#alertes-strict").checked = a.mode_strict;
-    const ex = a.strict_exclusions;
     $("#alertes-strict-exclusions").textContent =
-        `Jamais bloqués d'office : le cluster et les IPv6 seules, les ${ex.noeuds} nœuds k3s, la passerelle ` +
-        `(${ex.passerelles.join(", ") || "—"})` + (ex.macs.length ? `, et ${ex.macs.length} bail(s) fixe(s)` : "") +
-        `. Au-delà de ${a.strict_suspendu_au_dela} nouveaux appareils dans un même scan, le mode strict se suspend pour ce scan.`;
+        "Un appareil se reconnaît à sa MAC, jamais à son IP : une MAC inconnue est bloquée même sur une IP fixe. " +
+        `Exceptions : les appareils déjà connus, ${a.baux_fixes} bail(s) fixe(s) de Pi-hole, et le cluster. ` +
+        `Au-delà de ${a.strict_suspendu_au_dela} nouveaux appareils dans un même scan, le mode strict se suspend pour ce scan.`;
     $("#alertes-test").disabled = !a.ntfy_configure;
     $("#alertes-regles").textContent =
         `Un nouvel appareil du réseau Maison : une alerte par appareil et par 24 h, résumée au-delà de ${a.resume_au_dela} en un scan. ` +

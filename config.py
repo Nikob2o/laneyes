@@ -35,9 +35,11 @@ class Config:
     # Tests et poste de dev seulement : écritures permises en boucle locale sans mot de passe
     LANEYES_ECRITURE_LOCALE = os.environ.get("LANEYES_ECRITURE_LOCALE", "0") == "1"
     COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") == "1"
-    # V4.1 mode strict : MAC jamais auto-bloquées (baux fixes de Pi-hole, renseignés par ops),
-    # séparées par des virgules ; au-delà de N nouveaux dans un scan, le mode strict se suspend
-    LANEYES_STRICT_EXCLURE = os.environ.get("LANEYES_STRICT_EXCLURE", "")
+    # V4.1 baux fixes de Pi-hole (renseignés par ops, pas d'API Pi-hole) : « MAC=IP » ou « MAC »,
+    # séparés par des virgules. Leurs MAC ne sont jamais auto-bloquées ; une IP de bail qui répond
+    # avec une autre MAC déclenche l'alerte « usurpation possible ».
+    LANEYES_BAUX_FIXES = os.environ.get("LANEYES_BAUX_FIXES", "")
+    # Au-delà de N nouveaux appareils dans un scan, le mode strict se suspend pour ce scan
     STRICT_SUSPENDU_AU_DELA = int(os.environ.get("STRICT_SUSPENDU_AU_DELA", "5"))
     # Si posée, les écritures exigent l'en-tête X-Laneyes-Ingress ajouté par l'ingress
     LANEYES_INGRESS_SECRET = os.environ.get("LANEYES_INGRESS_SECRET", "")

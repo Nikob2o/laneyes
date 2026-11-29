@@ -553,8 +553,7 @@ def api_alertes():
         "seuil_absences": cfg.get("ALERTE_ABSENCES", 3),
         "mode_strict": statuts.mode_strict(),
         "strict_suspendu_au_dela": cfg.get("STRICT_SUSPENDU_AU_DELA", 5),
-        "strict_exclusions": {"passerelles": sorted(statuts.passerelles()), "macs": sorted(statuts.macs_exclues()),
-                              "noeuds": len({s["nom"] for s in suggestions.values()})},  # IPv4 et IPv6 : un nœud
+        "baux_fixes": len(statuts.baux_fixes()),
         "resume_au_dela": cfg.get("ALERTE_RESUME_AU_DELA", 5),
         "surveilles": [{**_dict(d, suggestions)} for d in surveilles],
         "suggestions": _suggestions_de_surveillance(suggestions),

@@ -408,7 +408,8 @@ def _apres_scan_rapide(result):
         db.session.rollback()
         logging.getLogger(__name__).warning("Noms mDNS : %s", e)
     try:
-        alertes.apres_scan_rapide(result.get("new_ids", []), set(result.get("seen_macs", [])))
+        alertes.apres_scan_rapide(result.get("new_ids", []), set(result.get("seen_macs", [])),
+                                  [(d["ip_address"], d["mac_address"]) for d in result.get("devices", [])])
     except Exception as e:
         db.session.rollback()
         logging.getLogger(__name__).warning("Alertes du scan rapide : %s", e)
