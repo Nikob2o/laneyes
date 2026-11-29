@@ -12,6 +12,20 @@ logger = logging.getLogger(__name__)
 def create_app():
     app = Flask(__name__)
     app.config.from_object("config.Config")
+    from app.auth import raison_ecritures_fermees
+    raison = raison_ecritures_fermees(app.config)
+    if raison:
+        # Dit une fois, au démarrage ; la page de connexion et chaque refus le redisent.
+        logger.warning("Écritures désactivées : %s", raison)
+        if not app.config.get("SECRET_KEY") or raison.startswith("SECRET_KEY"):
+            app.config["SECRET_KEY"] = None  # jamais de repli sur une clé connue : sessions impossibles
+    app.config.update(
+        SESSION_COOKIE_NAME="laneyes_session",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Strict",
+        SESSION_COOKIE_SECURE=app.config.get("COOKIE_SECURE", True),
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+    )
 
     db.init_app(app)
 
@@ -43,6 +57,8 @@ def _migrer():
         "alerte_nouveau_le": "ALTER TABLE devices ADD COLUMN alerte_nouveau_le DATETIME",
         "mdns_nom": "ALTER TABLE devices ADD COLUMN mdns_nom VARCHAR(255)",
         "mdns_modele": "ALTER TABLE devices ADD COLUMN mdns_modele VARCHAR(255)",
+        "statut": "ALTER TABLE devices ADD COLUMN statut VARCHAR(10) NOT NULL DEFAULT 'attente'",
+        "statut_le": "ALTER TABLE devices ADD COLUMN statut_le DATETIME",
     }
     with db.engine.begin() as con:
         for nom, sql in ajouts.items():
@@ -52,6 +68,7 @@ def _migrer():
         con.execute(text("CREATE TABLE IF NOT EXISTS migrations (nom VARCHAR(80) PRIMARY KEY, faite_le DATETIME)"))
     _migration_unique("os-nmap-peu-fiable-2026-11", _retirer_os_peu_fiable)
     _migration_unique("noms-mdns-nettoyes-2026-11", _nettoyer_noms_mdns)
+    _migration_unique("statuts-v4-2026-11", _statuts_initiaux)
 
 
 def _migration_unique(nom, fonction):
@@ -64,6 +81,28 @@ def _migration_unique(nom, fonction):
         n = fonction(con)
         con.execute(text("INSERT INTO migrations (nom, faite_le) VALUES (:n, CURRENT_TIMESTAMP)"), {"n": nom})
         logger.info("Migration %s : %s ligne(s)", nom, n)
+
+
+def _statuts_initiaux(con) -> int:
+    """V4 : les appareils déjà connus passent en « accepté », sauf ceux encore « à identifier »
+    (ni nom donné, ni nom mDNS, ni nom de nœud k3s), qui restent « en attente ». Rien n'est
+    bloqué ici : la migration ne parle pas à Home Assistant."""
+    from sqlalchemy import text
+
+    from app import kube
+
+    try:
+        noeuds = set(kube.noms_suggeres(kube.instantane()))
+    except Exception:
+        noeuds = set()
+    lignes = con.execute(text("SELECT id, ip_address, custom_name, mdns_nom FROM devices")).fetchall()
+    n = 0
+    for i, ip, nom, mdns in lignes:
+        if (nom and nom.strip()) or mdns or ip in noeuds:
+            con.execute(text("UPDATE devices SET statut = 'accepte', statut_le = CURRENT_TIMESTAMP WHERE id = :i"),
+                        {"i": i})
+            n += 1
+    return n
 
 
 def _nettoyer_noms_mdns(con) -> int:

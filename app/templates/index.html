@@ -45,6 +45,7 @@
         </nav>
         <div class="encart">
             <span class="petit">{% if cadence_rapide %}Scan rapide toutes les {{ cadence_rapide }} min{% else %}Scan rapide manuel{% endif %}</span>
+            <span id="session-etat"></span>
         </div>
       </div>
     </aside>
@@ -233,6 +234,17 @@
         <h2>Présence, 14 derniers jours</h2>
         <div class="frise" id="fiche-frise" role="img"></div>
         <div class="frise-axe mono" id="fiche-frise-axe"></div>
+    </section>
+    <section class="fiche-bloc" id="fiche-acces" hidden>
+        <h2>Accès à Internet</h2>
+        <div class="segments segments-statut" role="group" aria-label="Statut de l'appareil">
+            <button type="button" data-statut="attente" aria-pressed="false">En attente</button>
+            <button type="button" data-statut="accepte" aria-pressed="false">Accepté</button>
+            <button type="button" data-statut="bloque" aria-pressed="false">Bloqué</button>
+        </div>
+        <p class="petit secondaire">« En attente » ne bloque rien : l'appareil est seulement signalé. « Bloqué » coupe son accès Internet sur la Livebox, par Home Assistant ; il garde le réseau de la maison.</p>
+        <p class="etat-ligne acces-reel" id="fiche-acces-reel"></p>
+        <div id="fiche-gestes"></div>
     </section>
     <label class="interrupteur fiche-surveille">
         <input type="checkbox" id="fiche-surveille">

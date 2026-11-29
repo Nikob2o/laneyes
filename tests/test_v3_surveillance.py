@@ -15,8 +15,8 @@ def ntfy(app, monkeypatch):
     app.config.update(NTFY_URL="http://ntfy.test", NTFY_TOPIC="laneyes", NTFY_TOKEN="tk_test",
                       PUBLIC_URL="https://laneyes.test")
     envois = []
-    monkeypatch.setattr(alertes, "_poster", lambda titre, message, tags, priorite, clic:
-                        envois.append({"titre": titre, "message": message, "clic": clic}))
+    monkeypatch.setattr(alertes, "_poster", lambda titre, message, tags, priorite, clic, actions=None:
+                        envois.append({"titre": titre, "message": message, "clic": clic, "actions": actions}))
     return envois
 
 

@@ -371,6 +371,23 @@ textarea:focus { border-color: var(--accent); }
     .historique li > :nth-child(3) { display: none; }
 }
 
+/* --- V4 : statut, accès, connexion --- */
+.puce-statut { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11px; color: var(--texte-2);
+    border: 1px dashed var(--filet-fort); }
+.puce-bloque { color: #f0a5a7; border: 1px solid rgba(229, 72, 77, 0.5); }
+.segments-statut button[data-statut="bloque"][aria-pressed="true"] { background: rgba(229, 72, 77, 0.18); color: #f0a5a7; }
+.acces-reel { flex-wrap: wrap; }
+.ecart { flex-basis: 100%; color: #f0a5a7; font-size: 12px; }
+#fiche-acces > p { margin: 0; }
+.page-connexion { display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 24px 16px; }
+.connexion { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 16px; }
+.connexion .marque { padding: 0; }
+.connexion p { margin: 0; line-height: 1.5; }
+.connexion-formulaire { display: flex; flex-direction: column; gap: 14px; }
+.connexion-formulaire .champ input { max-width: none; font-size: 16px; font-weight: 400; }
+.connexion-erreur { color: #f0a5a7; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(229, 72, 77, 0.4); }
+#session-etat form { display: inline; margin: 0; }
+
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
 }

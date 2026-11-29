@@ -1,15 +1,109 @@
+import hmac
 import os
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 
-from flask import Blueprint, Response, current_app, jsonify, render_template, request
+from flask import Blueprint, Response, current_app, jsonify, redirect, render_template, request, session
 from sqlalchemy import and_, func, or_
 
-from app import alertes, db, kube, reseaux, systeme
-from app.models import Device, Notification, PortEvent, ScanRecord, ScanEvent
+from app import alertes, auth, db, ha, jetons, kube, reseaux, statuts, systeme
+from app.models import Device, Geste, Notification, PortEvent, ScanRecord, ScanEvent
 from app.scanner import _get_local_info, quick_scan, deep_scan
 from config import Config
 
 main = Blueprint("main", __name__)
+
+
+# --- V4 : garde des écritures -----------------------------------------------------------------
+# Laneyes est en réseau hôte : tout le LAN atteint 192.168.42.50:5000 sans passer par l'ingress.
+# Une écriture (bloquer, accepter, nommer, archiver, surveiller, lancer un scan) n'est acceptée
+# que si elle vient de l'ingress : soit l'en-tête secret X-Laneyes-Ingress (obligatoire dès que
+# LANEYES_INGRESS_SECRET est posée), soit, sans secret, une adresse TCP de nœud k3s (InternalIP,
+# lue dans l'API) ou la boucle locale. Pas tout le réseau du cluster : un pod quelconque n'écrit pas.
+# Limite écrite dans doc/securite.md : un processus en réseau hôte sur un nœud passe aussi.
+
+def _adresses_noeuds() -> set:
+    donnees = kube.instantane()
+    return {a for n in donnees.get("noeuds", []) for a in n["ips"]} if donnees.get("disponible") else set()
+
+
+def ecriture_autorisee() -> bool:
+    secret = current_app.config.get("LANEYES_INGRESS_SECRET") or ""
+    if secret:
+        return hmac.compare_digest(request.headers.get("X-Laneyes-Ingress", ""), secret)
+    adresse = request.remote_addr or ""
+    return adresse in ("127.0.0.1", "::1") or adresse in _adresses_noeuds()
+
+
+def _client() -> str:
+    """Adresse du client pour le journal : X-Forwarded-For posé par l'ingress, sinon TCP."""
+    xff = request.headers.get("X-Forwarded-For", "")
+    return (xff.split(",")[0].strip() if xff else request.remote_addr or "")[:64]
+
+
+def ecriture(vue):
+    """Garde des écritures, dans l'ordre : même origine (anti-CSRF), chemin réseau (couche de
+    plus, sans compter dessus), puis session ouverte par le mot de passe."""
+    @wraps(vue)
+    def garde(*args, **kwargs):
+        refus = None
+        if not auth.meme_origine():
+            refus = ("Requête refusée : elle ne vient pas de Laneyes.", 403, False)
+        elif not ecriture_autorisee():
+            refus = ("Modification refusée : passez par laneyes.home-fonta.fr.", 403, False)
+        elif auth.configure():
+            if not auth.connecte():
+                refus = ("Connexion requise pour modifier.", 401, True)
+        elif not auth.ecriture_locale_permise():
+            refus = ("Modifications désactivées : " + auth.raison_ecritures_fermees(current_app.config), 403, False)
+        if refus:
+            current_app.logger.warning("Écriture refusée depuis %s (%s) : %s %s", _client(), refus[1],
+                                       request.method, request.path)
+            return jsonify({"error": refus[0], "connexion": refus[2]}), refus[1]
+        return vue(*args, **kwargs)
+    return garde
+
+
+@main.route("/connexion", methods=["GET", "POST"])
+def connexion():
+    suite = request.values.get("suite", "")
+    suite = suite if suite.startswith("#/") or suite == "" else ""  # jamais une URL externe
+    erreur = None
+    if not auth.configure():
+        erreur = "Les modifications sont désactivées : " + auth.raison_ecritures_fermees(current_app.config)
+    elif request.method == "POST":
+        adresse = _client()
+        if not auth.meme_origine():
+            erreur = "Requête refusée."
+        elif auth.trop_d_essais(adresse):
+            erreur = "Trop d'essais. Réessayez dans un quart d'heure."
+        elif auth.mot_de_passe_valide(request.form.get("mot_de_passe", "")):
+            auth.effacer_echecs(adresse)
+            session.clear()
+            session["auth"] = True
+            session.permanent = True
+            return redirect("/" + suite)
+        else:
+            auth.noter_echec(adresse)
+            erreur = "Mot de passe incorrect."
+    if not auth.configure():
+        code = 403 if request.method == "POST" else 200
+    else:
+        code = 429 if erreur and erreur.startswith("Trop") else (401 if erreur and request.method == "POST" else 200)
+    return render_template("connexion.html", erreur=erreur, suite=suite), code
+
+
+@main.route("/deconnexion", methods=["POST"])
+def deconnexion():
+    if auth.meme_origine():
+        session.clear()
+    return redirect("/")
+
+
+@main.route("/api/session")
+def api_session():
+    return jsonify({"connecte": auth.connecte(), "mot_de_passe_configure": auth.configure()})
+
 
 # Un appareil hors ligne depuis plus longtemps que ça est un « fantôme ».
 JOURS_FANTOME = 7
@@ -83,6 +177,7 @@ def index():
 
 
 @main.route("/api/scan/quick", methods=["POST"])
+@ecriture
 def api_quick_scan():
     data = request.get_json(silent=True) or {}
     network = data.get("network", Config.NETWORK_CIDR)
@@ -91,6 +186,7 @@ def api_quick_scan():
 
 
 @main.route("/api/scan/deep", methods=["POST"])
+@ecriture
 def api_deep_scan():
     data = request.get_json(silent=True) or {}
     target_ip = data.get("target_ip")
@@ -204,6 +300,7 @@ def api_device_detail(device_id):
 
 
 @main.route("/api/devices/<int:device_id>", methods=["PUT"])
+@ecriture
 def api_update_device(device_id):
     device = db.get_or_404(Device, device_id)
     data = request.get_json()
@@ -222,6 +319,7 @@ def api_update_device(device_id):
 
 
 @main.route("/api/devices/<int:device_id>", methods=["DELETE"])
+@ecriture
 def api_delete_device(device_id):
     device = db.get_or_404(Device, device_id)
     ScanRecord.query.filter_by(device_id=device.id).delete()
@@ -231,6 +329,7 @@ def api_delete_device(device_id):
 
 
 @main.route("/api/devices/<int:device_id>/archive", methods=["POST"])
+@ecriture
 def api_archive_device(device_id):
     device = db.get_or_404(Device, device_id)
     device.archived = True
@@ -240,6 +339,7 @@ def api_archive_device(device_id):
 
 
 @main.route("/api/devices/<int:device_id>/unarchive", methods=["POST"])
+@ecriture
 def api_unarchive_device(device_id):
     device = db.get_or_404(Device, device_id)
     device.archived = False
@@ -249,6 +349,7 @@ def api_unarchive_device(device_id):
 
 
 @main.route("/api/devices/archive-ghosts", methods=["POST"])
+@ecriture
 def api_archive_ghosts():
     """Archive en une fois les appareils hors ligne depuis plus de 7 jours.
     Sans {"confirm": true}, ne fait rien et dit combien seraient archivés."""
@@ -410,6 +511,7 @@ def api_event_detail(event_id):
 
 
 @main.route("/api/events", methods=["DELETE"])
+@ecriture
 def api_events_clear():
     ScanEvent.query.delete()
     db.session.commit()
@@ -458,12 +560,14 @@ def api_alertes():
 
 
 @main.route("/api/alertes/silence", methods=["POST"])
+@ecriture
 def api_alertes_silence():
     alertes.regler_silence(bool((request.get_json(silent=True) or {}).get("actif")))
     return jsonify({"silence": alertes.silence()})
 
 
 @main.route("/api/alertes/test", methods=["POST"])
+@ecriture
 def api_alertes_test():
     n = alertes.envoyer("test", "Laneyes : notification de test",
                         "Si vous lisez ceci, les alertes arrivent bien.", forcer=True)
@@ -552,3 +656,53 @@ def metrics():
                    f'laneyes_dernier_scan_duree_secondes{{type="{type_}"}} {(ev.duration_ms or 0) / 1000:.3f}',
                    f'laneyes_dernier_scan_horodatage_secondes{{type="{type_}"}} {debut:.0f}']
     return Response("\n".join(lignes) + "\n", mimetype="text/plain; version=0.0.4")
+
+
+# --- V4 : accepter / bloquer -------------------------------------------------------------------
+
+
+@main.route("/api/devices/<int:device_id>/statut", methods=["POST"])
+@ecriture
+def api_statut(device_id):
+    device = db.get_or_404(Device, device_id)
+    statut = (request.get_json(silent=True) or {}).get("statut")
+    if statut not in statuts.STATUTS:
+        return jsonify({"error": "statut inconnu"}), 400
+    try:
+        geste = statuts.appliquer(device, statut, "fiche", _client())
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"appareil": _dict(device, _suggestions()), "geste": geste.to_dict()})
+
+
+@main.route("/api/devices/<int:device_id>/acces")
+def api_acces(device_id):
+    """État voulu, état réel dans Home Assistant, écart, et journal des gestes."""
+    device = db.get_or_404(Device, device_id)
+    gestes = Geste.query.filter_by(device_id=device_id).order_by(Geste.quand.desc()).limit(20).all()
+    return jsonify({"statut": device.statut, "ha_configure": ha.configure(),
+                    "reel": statuts.etat_reel(device), "gestes": [g.to_dict() for g in gestes]})
+
+
+@main.route("/api/actions", methods=["POST"])
+def api_actions():
+    """Boutons Accepter / Bloquer des notifications ntfy. Authentifié par le seul jeton signé
+    (en-tête Authorization : Bearer), à usage unique, valable 24 h pour un geste sur un appareil.
+    Pas de CORS : un navigateur ne peut pas forger cet en-tête depuis un autre site."""
+    entete = request.headers.get("Authorization", "")
+    charge = None
+    if entete.startswith("Bearer ") and jetons.actif():
+        charge = jetons.verifier_et_consommer(entete[len("Bearer "):].strip())
+    device = db.session.get(Device, charge["d"]) if charge else None
+    if device is None or (device.mac_address or "").upper() != charge["m"]:
+        current_app.logger.warning("Action ntfy refusée depuis %s", _client())
+        return jsonify({"error": "refusé"}), 403
+    try:
+        geste = statuts.appliquer(device, charge["g"], "ntfy", _client())
+    except ValueError:
+        return jsonify({"error": "refusé"}), 403
+    nom = alertes.nom_et_source(device)[0]
+    texte = {"accepte": f"{nom} est accepté", "bloque": f"{nom} est bloqué"}[charge["g"]]
+    if geste.resultat not in ("ok", "rien_a_faire"):
+        texte += f" (voulu ; Home Assistant : {geste.resultat})"
+    return jsonify({"message": texte, "resultat": geste.resultat})

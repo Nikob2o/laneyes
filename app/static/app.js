@@ -24,6 +24,10 @@ async function api(url, options = {}) {
         ...options,
     });
     const corps = await resp.json().catch(() => ({}));
+    if (resp.status === 401 && corps.connexion) {
+        // V4 : une modification demande une session ; on y revient après la connexion.
+        location.href = `/connexion?suite=${encodeURIComponent(location.hash || "#/")}`;
+    }
     if (!resp.ok) {
         const err = new Error(corps.error || `HTTP ${resp.status}`);
         err.corps = corps;
@@ -146,7 +150,16 @@ function estIdentifie(d) {
 function celluleNom(d) {
     const s = SOURCES_NOM[sourceNom(d)];
     const badge = s ? `<span class="badge-k3s" title="${esc(s[1])}">${esc(s[0])}</span>` : "";
-    return `<span class="nom-ligne"><span class="${estIdentifie(d) ? "" : "sans-nom"} tronque">${esc(nomAffiche(d))}</span>${badge}</span>`;
+    return `<span class="nom-ligne"><span class="${estIdentifie(d) ? "" : "sans-nom"} tronque">${esc(nomAffiche(d))}</span>${badge}${puceStatut(d)}</span>`;
+}
+
+// V4 : statut voulu de l'appareil. « Accepté » est l'état normal : pas de puce.
+const STATUTS = { attente: "En attente", accepte: "Accepté", bloque: "Bloqué" };
+
+function puceStatut(d) {
+    if (d.statut === "bloque") return `<span class="puce-statut puce-bloque">Bloqué</span>`;
+    if (d.statut === "attente" && d.reseau === "maison") return `<span class="puce-statut">En attente</span>`;
+    return "";
 }
 
 function sousTitre(d) {
@@ -520,6 +533,65 @@ async function basculerSurveillance(ev) {
     }
 }
 
+// --- Accès à Internet (V4) --------------------------------------------------
+
+const RESULTATS = { ok: "appliqué", sans_ha: "voulu, Home Assistant non configuré",
+                    entite_absente: "voulu, pas encore d'interrupteur Livebox", echec: "échec",
+                    rien_a_faire: "déjà en place" };
+const ORIGINES = { fiche: "depuis la fiche", ntfy: "depuis la notification", auto: "automatique",
+                   migration: "migration" };
+
+async function chargerAcces(d) {
+    const bloc = $("#fiche-acces");
+    bloc.hidden = d.reseau !== "maison";
+    if (bloc.hidden) return;
+    $$("[data-statut]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.statut === d.statut)));
+    const reel = $("#fiche-acces-reel");
+    reel.textContent = "Lecture de Home Assistant…";
+    let a;
+    try { a = await api(`/api/devices/${d.id}/acces`); } catch (e) { reel.textContent = "État indisponible."; return; }
+    const r = a.reel;
+    let texte;
+    if (!a.ha_configure) texte = "Home Assistant n'est pas configuré : le statut est enregistré, rien n'est coupé.";
+    else if (r.raison) texte = r.raison + (d.statut === "bloque" ? " : le blocage s'appliquera dès qu'il apparaîtra." : ".");
+    else texte = r.etat === "off" ? "Livebox : accès Internet coupé." : r.etat === "on" ? "Livebox : accès Internet ouvert." : `Livebox : ${r.etat}.`;
+    reel.innerHTML = `<span class="point ${r.ecart ? "point-echec" : r.etat === "off" ? "point-horsligne" : "point-enligne"}" aria-hidden="true"></span>${esc(texte)}` +
+        (r.ecart ? `<span class="ecart">Écart : voulu « ${esc(STATUTS[a.statut])} », Home Assistant dit l'inverse.</span>` : "");
+    $("#fiche-gestes").innerHTML = a.gestes.length ? `<ul class="historique">${a.gestes.map((g) => `
+        <li>
+            <span class="mono">${esc(dateHeure(g.quand))}</span>
+            <span>${esc(STATUTS[g.statut] || g.statut)}</span>
+            <span class="secondaire">${esc(ORIGINES[g.origine] || g.origine)}${g.client ? ` · <span class="mono">${esc(g.client)}</span>` : ""}</span>
+            <span class="changement ${g.resultat === "echec" ? "historique-ouvert" : ""}">${esc(RESULTATS[g.resultat] || g.resultat)}</span>
+        </li>`).join("")}</ul>` : `<p class="vide-court">Aucun geste pour cet appareil.</p>`;
+}
+
+async function changerStatut(statut) {
+    const d = etat.fiche;
+    if (!d || d.statut === statut) return;
+    if (statut === "bloque" && !confirm(`Couper l'accès Internet de « ${nomAffiche(d)} » ? Il garde l'accès au réseau de la maison.`)) return;
+    try {
+        const r = await api(`/api/devices/${d.id}/statut`, { method: "POST", body: JSON.stringify({ statut }) });
+        etat.fiche = r.appareil;
+        annoncer(`${STATUTS[statut]} : ${RESULTATS[r.geste.resultat] || r.geste.resultat}.`, r.geste.resultat === "echec");
+        chargerAcces(r.appareil);
+        rafraichir();
+    } catch (e) {
+        if (!(e.corps && e.corps.connexion)) annoncer(e.message || "Modification impossible.", true);
+    }
+}
+
+async function chargerSession() {
+    try {
+        const s = await api("/api/session");
+        $("#session-etat").innerHTML = !s.mot_de_passe_configure
+            ? `<span class="petit">Modifications désactivées (pas de mot de passe)</span>`
+            : s.connecte
+                ? `<form method="post" action="/deconnexion"><span class="petit">Connecté</span> <button class="lien petit" type="submit">Se déconnecter</button></form>`
+                : `<a class="lien petit" href="/connexion?suite=${encodeURIComponent(location.hash || "#/")}">Se connecter pour modifier</a>`;
+    } catch (e) { /* lecture seule : rien à afficher */ }
+}
+
 // --- Alertes (V3) -----------------------------------------------------------
 
 const GENRES = { nouveau: "Nouvel appareil", resume: "Nouveaux appareils", absent: "Absent", retour: "De retour",
@@ -611,6 +683,7 @@ async function ouvrirFiche(id, { nommer = false } = {}) {
     $("#fiche-surveille-etat").textContent = d.surveille && d.absences
         ? `absent des ${d.absences} derniers scans rapides` : "";
     chargerHistoriquePorts(d.id);
+    chargerAcces(d);
 
     $("#voile").hidden = false;
     $("#fiche").hidden = false;
@@ -797,6 +870,8 @@ $("#fiche-enregistrer").addEventListener("click", enregistrerFiche);
 $("#fiche-nom").addEventListener("keydown", (ev) => { if (ev.key === "Enter") enregistrerFiche(); });
 $("#fiche-archiver").addEventListener("click", archiverFiche);
 $("#fiche-surveille").addEventListener("change", basculerSurveillance);
+$$("[data-statut]").forEach((b) => b.addEventListener("click", () => changerStatut(b.dataset.statut)));
+chargerSession();
 $("#alertes-silence").addEventListener("change", async (ev) => {
     try {
         await api("/api/alertes/silence", { method: "POST", body: JSON.stringify({ actif: ev.target.checked }) });

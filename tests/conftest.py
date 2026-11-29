@@ -10,6 +10,7 @@ os.environ["AUTO_SCAN_MINUTES"] = "0"
 os.environ["DEEP_SCAN_HOURS"] = "0"
 os.environ["SCAN_RECORD_RETENTION_DAYS"] = "0"
 os.environ["MDNS_SECONDES"] = "0"  # pas de sonde réseau pendant les tests
+os.environ["LANEYES_ECRITURE_LOCALE"] = "1"  # écritures en boucle locale sans mot de passe
 os.environ.setdefault("NETWORK_CIDR", "10.9.8.0/24")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

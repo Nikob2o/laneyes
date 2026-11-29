@@ -35,6 +35,9 @@ class Device(db.Model):
     alerte_nouveau_le = db.Column(db.DateTime)  # anti-rafale : une alerte « nouvel appareil » par MAC et par 24 h
     mdns_nom = db.Column(db.String(255))      # nom annoncé en mDNS (« iPhone de N »)
     mdns_modele = db.Column(db.String(255))   # modèle annoncé (« MacBookPro18,1 »)
+    # V4 : statut voulu. « attente » ne bloque rien : l'appareil est seulement signalé.
+    statut = db.Column(db.String(10), nullable=False, default="attente", server_default="attente")
+    statut_le = db.Column(db.DateTime)
 
     scans = db.relationship("ScanRecord", backref="device", lazy="dynamic")
 
@@ -62,6 +65,8 @@ class Device(db.Model):
             "absences": self.absences or 0,
             "mdns_nom": self.mdns_nom,
             "mdns_modele": self.mdns_modele,
+            "statut": self.statut or "attente",
+            "statut_le": self.statut_le.isoformat() if self.statut_le else None,
         }
 
 
@@ -127,6 +132,38 @@ class Notification(db.Model):
             "device_id": self.device_id, "etat": self.etat,
             "envoyee_le": self.envoyee_le.isoformat() if self.envoyee_le else None,
         }
+
+
+class Geste(db.Model):
+    """Journal des acceptations et blocages (V4) : origine, adresse, résultat côté Home Assistant."""
+
+    __tablename__ = "gestes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    device_id = db.Column(db.Integer, db.ForeignKey("devices.id"), nullable=False, index=True)
+    statut = db.Column(db.String(10), nullable=False)       # attente, accepte, bloque
+    origine = db.Column(db.String(10), nullable=False)      # fiche, ntfy, auto, migration
+    client = db.Column(db.String(64))                       # adresse du client (X-Forwarded-For sinon TCP)
+    resultat = db.Column(db.String(20), nullable=False)     # ok, sans_ha, entite_absente, echec, rien_a_faire
+    etat_ha = db.Column(db.String(20))                      # on, off, unavailable… relu après le geste
+    detail = db.Column(db.String(255))
+    quand = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+
+    def to_dict(self):
+        return {
+            "id": self.id, "device_id": self.device_id, "statut": self.statut, "origine": self.origine,
+            "client": self.client, "resultat": self.resultat, "etat_ha": self.etat_ha, "detail": self.detail,
+            "quand": self.quand.isoformat() if self.quand else None,
+        }
+
+
+class JetonUtilise(db.Model):
+    """Nonces des jetons d'action ntfy déjà consommés : un bouton ne sert qu'une fois (V4)."""
+
+    __tablename__ = "jetons_utilises"
+
+    nonce = db.Column(db.String(32), primary_key=True)
+    utilise_le = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Reglage(db.Model):

@@ -43,12 +43,30 @@ def _lien(device_id):
     return f"{base.rstrip('/')}/#/appareil/{device_id}" if base and device_id else None
 
 
-def _poster(titre, message, tags, priorite, clic):
+def _actions(device_id):
+    """Boutons Accepter / Bloquer (V4), si la clé des jetons et l'adresse publique sont posées.
+    Bloquer n'est proposé que si Home Assistant est configuré."""
+    from app import ha, jetons
+    base = (current_app.config.get("PUBLIC_URL") or "").rstrip("/")
+    if not device_id or not base or not jetons.actif():
+        return []
+    device = db.session.get(Device, device_id)
+    if device is None or classer(device.ip_address) != "maison":
+        return []
+    gestes = [("accepte", "Accepter")] + ([("bloque", "Bloquer")] if ha.configure() else [])
+    return [{"action": "http", "label": libelle, "url": f"{base}/api/actions", "method": "POST",
+             "headers": {"Authorization": "Bearer " + jetons.creer(geste, device.id, device.mac_address)},
+             "clear": True} for geste, libelle in gestes]
+
+
+def _poster(titre, message, tags, priorite, clic, actions=None):
     """POST JSON vers ntfy : le JSON garde les accents intacts (les en-têtes HTTP, non)."""
     cfg = current_app.config
     corps = {"topic": cfg["NTFY_TOPIC"], "title": titre, "message": message, "tags": tags, "priority": priorite}
     if clic:
         corps["click"] = clic
+    if actions:
+        corps["actions"] = actions
     req = urllib.request.Request(cfg["NTFY_URL"].rstrip("/"), data=json.dumps(corps).encode("utf-8"),
                                  headers={"Content-Type": "application/json"}, method="POST")
     if cfg.get("NTFY_TOKEN"):
@@ -77,7 +95,8 @@ def envoyer(genre, titre, message, device_id=None, tags=(), priorite=3, forcer=F
         try:
             # Étiquettes en clair : ntfy change les codes connus (warning, new…) en emojis, que
             # l'interface de Laneyes n'emploie plus.
-            _poster(titre, message, ["laneyes", genre, *tags], priorite, _lien(device_id))
+            _poster(titre, message, ["laneyes", genre, *tags], priorite, _lien(device_id),
+                    _actions(device_id) if genre == "nouveau" else None)
             etat = "envoyee"
         except Exception as e:
             logger.warning("ntfy injoignable : %s", e)

@@ -6,7 +6,8 @@ os.makedirs(DATA_DIR, exist_ok=True)
 
 
 class Config:
-    SECRET_KEY = os.environ.get("SECRET_KEY", "laneyes-dev-key")
+    # Aucune valeur par défaut : sans clé solide (Secret laneyes-auth), les écritures sont refusées.
+    SECRET_KEY = os.environ.get("SECRET_KEY", "")
     SQLALCHEMY_DATABASE_URI = os.environ.get(
         "DATABASE_URL", f"sqlite:///{os.path.join(DATA_DIR, 'laneyes.db')}"
     )
@@ -24,6 +25,18 @@ class Config:
     ALERTE_ABSENCES = int(os.environ.get("ALERTE_ABSENCES", "3"))
     # Au-delà de ce nombre de nouveaux appareils dans un même scan, une seule alerte résumée
     ALERTE_RESUME_AU_DELA = int(os.environ.get("ALERTE_RESUME_AU_DELA", "5"))
+    # V4 : Home Assistant (intégration livebox, interrupteurs « accès Internet »)
+    HA_URL = os.environ.get("HA_URL", "")
+    HA_TOKEN = os.environ.get("HA_TOKEN", "")
+    # Clé HMAC des boutons Accepter / Bloquer des notifications ntfy (scellée par ops)
+    LANEYES_ACTIONS_KEY = os.environ.get("LANEYES_ACTIONS_KEY", "")
+    # Mot de passe des écritures (scellé) ; sans lui, écritures refusées hors boucle locale
+    LANEYES_MOT_DE_PASSE = os.environ.get("LANEYES_MOT_DE_PASSE", "")
+    # Tests et poste de dev seulement : écritures permises en boucle locale sans mot de passe
+    LANEYES_ECRITURE_LOCALE = os.environ.get("LANEYES_ECRITURE_LOCALE", "0") == "1"
+    COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") == "1"
+    # Si posée, les écritures exigent l'en-tête X-Laneyes-Ingress ajouté par l'ingress
+    LANEYES_INGRESS_SECRET = os.environ.get("LANEYES_INGRESS_SECRET", "")
     # Sonde mDNS à chaque scan rapide (0 = désactivée), durée d'écoute en secondes
     MDNS_SECONDES = float(os.environ.get("MDNS_SECONDES", "2.5"))
     SCAN_TIMEOUT = int(os.environ.get("SCAN_TIMEOUT", "30"))

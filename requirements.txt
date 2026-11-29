@@ -3,3 +3,5 @@ flask-sqlalchemy>=3.1
 python-nmap>=0.7
 mac-vendor-lookup>=0.1
 apscheduler>=3.10
+# V4 : registre des entités de Home Assistant (WebSocket). Pur Python, +1,7 Mo mesuré.
+websocket-client==1.9.2

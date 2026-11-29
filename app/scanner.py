@@ -412,6 +412,12 @@ def _apres_scan_rapide(result):
     except Exception as e:
         db.session.rollback()
         logging.getLogger(__name__).warning("Alertes du scan rapide : %s", e)
+    try:
+        from app import statuts
+        statuts.reappliquer()
+    except Exception as e:
+        db.session.rollback()
+        logging.getLogger(__name__).warning("Blocages en suspens : %s", e)
 
 
 def deep_scan(network_cidr: str, target_ip: str | None = None) -> dict:
