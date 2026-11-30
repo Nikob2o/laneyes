@@ -97,6 +97,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .bloc-tunnels h2 { font-size: 14px; margin-bottom: 10px; }
 .bloc-tunnels h2 .discret { font-weight: 400; }
 .tunnels { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.tunnel-local { border-color: var(--filet-fort); }
 .tunnel { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: 12px; }
 .tableau-tete {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;

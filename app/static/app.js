@@ -479,12 +479,20 @@ async function chargerCluster() {
         `${c.cidrs[0]} · ${c.noeuds.length} nœud${c.noeuds.length > 1 ? "s" : ""} · ${nbPods} pod${nbPods > 1 ? "s" : ""} · vue en direct, sans historique`;
     // Les tunnels : un par nœud, vers son sous-réseau de pods. Celui du nœud local n'est pas un tunnel.
     const local = c.noeud_local;
-    $("#tunnels-depuis").textContent = local ? `· un par nœud, vus depuis ${local}` : "· un par nœud";
-    $("#tunnels").innerHTML = c.noeuds.filter((n) => !n.ici && n.tunnel).map((n) => `
+    // Les 5 nœuds : le local montre son sous-réseau de pods (pas de tunnel vers lui-même),
+    // les autres le tunnel Flannel par lequel Laneyes les voit.
+    $("#tunnels-depuis").textContent = local ? `· vus depuis ${local}, par tunnel Flannel` : "· tunnels Flannel";
+    const pods = (n) => `${n.pods} pod${n.pods > 1 ? "s" : ""}`;
+    const tri = [...c.noeuds].sort((a, b) => (b.ici - a.ici) || a.nom.localeCompare(b.nom));
+    $("#tunnels").innerHTML = tri.map((n) => n.ici ? `
+        <div class="carte tunnel tunnel-local">
+            <span>${esc(n.nom)} <span class="discret">· ce nœud</span></span>
+            <span class="mono petit">${esc(n.pod_cidr || "—")} · ${pods(n)}</span>
+        </div>` : `
         <div class="carte tunnel">
             <span>vers ${esc(n.nom)}</span>
-            <span class="mono petit">${esc(n.tunnel)} · ${n.pods} pod${n.pods > 1 ? "s" : ""}</span>
-        </div>`).join("") || `<p class="vide-court">Aucun autre nœud.</p>`;
+            <span class="mono petit">tunnel ${esc(n.tunnel || "—")} · ${pods(n)}</span>
+        </div>`).join("") || `<p class="vide-court">Aucun nœud.</p>`;
     if (etat.noeud !== "tous" && !c.noeuds.some((n) => n.nom === etat.noeud)) etat.noeud = "tous";
     $("#filtre-noeuds").innerHTML = [["tous", "Tous"], ...c.noeuds.map((n) => [n.nom, n.nom])].map(([v, l]) =>
         `<button type="button" data-noeud="${esc(v)}" aria-pressed="${v === etat.noeud}">${esc(l)}</button>`).join("");
