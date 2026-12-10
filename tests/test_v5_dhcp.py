@@ -151,6 +151,21 @@ def test_n_interfere_pas_avec_l_usurpation_d_ip(app, envois, ajouter):
     assert [e[0] for e in envois] == ["Usurpation possible de NAS (empreinte DHCP)", "Usurpation possible de NAS"]
 
 
+def test_fiche_affiche_l_empreinte(client):
+    """V5.1 : le bloc existe dans la page et app.js le remplit depuis le champ « dhcp » de l'API."""
+    from pathlib import Path
+    assert 'id="fiche-dhcp"' in client.get("/").get_data(as_text=True)
+    js = (Path(__file__).resolve().parent.parent / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "afficherDhcp(d.dhcp)" in js and "Jamais vu en DHCP" in js
+    for champ in ("e.parametres", "e.classe", "e.nom", "e.premiere_vue", "e.derniere_vue", "e.vues", "e.ecarts"):
+        assert champ in js, champ
+
+
+def test_api_sans_empreinte(client, ajouter):
+    i = ajouter("AA:BB:CC:00:00:77", "10.9.8.77")
+    assert client.get(f"/api/devices/{i}").get_json()["dhcp"] is None
+
+
 # --- Écoute et métriques ---------------------------------------------------------------------
 
 def test_metriques(app, client):

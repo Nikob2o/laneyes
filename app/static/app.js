@@ -691,6 +691,7 @@ async function ouvrirFiche(id, { nommer = false } = {}) {
     $("#fiche-ports").innerHTML = ports.length
         ? `<ul class="ports">${ports.map((p) => `<li><span class="mono">${esc(p.port)}/${esc(p.protocol || "tcp")}</span><span class="secondaire">${esc([p.service, p.product, p.version].filter(Boolean).join(" ") || "—")}</span></li>`).join("")}</ul>`
         : `<p class="vide-court">Pas encore de scan approfondi pour cet appareil.</p>`;
+    afficherDhcp(d.dhcp);
     $("#fiche-archiver").textContent = d.archived ? "Désarchiver" : "Archiver";
     const surveille = $("#fiche-surveille");
     surveille.checked = !!d.surveille;
@@ -703,6 +704,25 @@ async function ouvrirFiche(id, { nommer = false } = {}) {
     $("#fiche").hidden = false;
     document.body.classList.add("fiche-ouverte");
     if (nommer) { nom.focus(); nom.select(); } else { $("#fiche-fermer").focus(); }
+}
+
+// V5.1 : empreinte DHCP (lecture seule). Les écarts comptés sont ceux des options 55 et 60, ceux
+// qui ont déclenché « usurpation possible » ; un simple renommage n'en est pas un.
+function afficherDhcp(e) {
+    if (!e) {
+        $("#fiche-dhcp").innerHTML = `<p class="vide-court">Jamais vu en DHCP : adresse fixée à la main, ou aucune demande depuis la mise en service de l'écoute.</p>`;
+        return;
+    }
+    const champs = [
+        ["Paramètres", e.parametres || "—", true],
+        ["Classe", e.classe || "—", true],
+        ["Nom annoncé", e.nom || "—", false],
+        ["Vue la 1re fois", dateHeure(e.premiere_vue), true],
+        ["Vue la dernière", ilYaPhrase(e.derniere_vue), true],
+        ["Demandes", `${e.vues} · ${e.ecarts} écart${e.ecarts > 1 ? "s" : ""}`, true],
+    ];
+    $("#fiche-dhcp").innerHTML = `<dl class="fiche-champs">${champs.map(([k, v, mono]) =>
+        `<dt>${esc(k)}</dt><dd class="${mono ? "mono" : ""}">${esc(v)}</dd>`).join("")}</dl>`;
 }
 
 function fermerFiche() {
