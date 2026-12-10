@@ -159,6 +159,30 @@ class Geste(db.Model):
         }
 
 
+class EmpreinteDhcp(db.Model):
+    """Empreinte DHCP d'une MAC (V5) : la référence à laquelle chaque nouvelle demande est
+    comparée. Indépendante de devices : une MAC peut demander une adresse avant d'être scannée."""
+
+    __tablename__ = "empreintes_dhcp"
+
+    mac_address = db.Column(db.String(17), primary_key=True)
+    parametres = db.Column(db.String(255))  # option 55, « 1,3,6,15,… » dans l'ordre reçu
+    classe = db.Column(db.String(255))      # option 60 (« android-dhcp-14 », « MSFT 5.0 »…)
+    nom = db.Column(db.String(255))         # option 12
+    premiere_vue = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    derniere_vue = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    vues = db.Column(db.Integer, nullable=False, default=0)
+    ecarts = db.Column(db.Integer, nullable=False, default=0)
+
+    def to_dict(self):
+        return {
+            "parametres": self.parametres, "classe": self.classe, "nom": self.nom,
+            "premiere_vue": self.premiere_vue.isoformat() if self.premiere_vue else None,
+            "derniere_vue": self.derniere_vue.isoformat() if self.derniere_vue else None,
+            "vues": self.vues or 0, "ecarts": self.ecarts or 0,
+        }
+
+
 class JetonUtilise(db.Model):
     """Nonces des jetons d'action ntfy déjà consommés : un bouton ne sert qu'une fois (V4)."""
 

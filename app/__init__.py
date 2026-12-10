@@ -38,6 +38,9 @@ def create_app():
         _migrer()
 
     _start_scheduler(app)
+    if not (app.debug and os.environ.get("WERKZEUG_RUN_MAIN") != "true"):  # même garde que le planificateur
+        from app import dhcp
+        dhcp.demarrer(app)
 
     return app
 

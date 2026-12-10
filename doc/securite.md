@@ -34,4 +34,11 @@
   - le jeton est dans l'en-tête `Authorization`, pas dans l'URL : il n'apparaît pas dans les journaux de l'ingress ;
   - la clé `LANEYES_ACTIONS_KEY` (32 caractères au moins) se change sans rien casser, à ceci près que les boutons déjà envoyés deviennent invalides.
 - **Blocage par la Livebox** : il coupe l'accès **Internet** (contrôle parental ToD), pas le LAN (hypothesis, à mesurer pendant l'essai témoin). Un appareil à **MAC aléatoire** change de clé et échappe au blocage.
+- **Empreinte DHCP (V5, 10/12/2026)** : Laneyes écoute les DISCOVER et REQUEST diffusés (socket brute AF_PACKET, filtre noyau `udp dst port 67`, rien n'est réservé sur le port 67) et garde par MAC les options 55, 60 et 12. Un écart sur 55 ou 60 déclenche (un renommage seul, option 12, est appris sans alerte) « Usurpation possible de … (empreinte DHCP) », une fois par MAC et par 24 h, puis la nouvelle empreinte devient la référence. Ce qu'elle ne voit pas :
+  - une **IP fixée à la main** n'envoie aucun DHCP ;
+  - un **renouvellement** part en unicast vers Pi-hole : vu seulement si Laneyes tourne sur le même nœud ;
+  - un usurpateur qui **copie aussi l'empreinte** (même système, ou options recopiées) passe inaperçu ;
+  - une **mise à jour du système** peut changer l'option 55 : fausse alerte, une seule fois.
+
+  Elle demande `NET_RAW` et `hostNetwork`, déjà donnés pour nmap. `DHCP_ECOUTE=0` la coupe ; `DHCP_INTERFACE` la limite à une interface. `/metrics` : `laneyes_dhcp_ecoute`, `laneyes_dhcp_paquets_total`, `laneyes_dhcp_empreintes`.
 - **Home Assistant** : le jeton de l'utilisateur `laneyes` (non administrateur) peut appeler n'importe quel service de HA, pas seulement les interrupteurs livebox. HA ne permet pas de restreindre un jeton à une seule intégration.

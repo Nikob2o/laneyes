@@ -43,6 +43,9 @@ class Config:
     STRICT_SUSPENDU_AU_DELA = int(os.environ.get("STRICT_SUSPENDU_AU_DELA", "5"))
     # Si posée, les écritures exigent l'en-tête X-Laneyes-Ingress ajouté par l'ingress
     LANEYES_INGRESS_SECRET = os.environ.get("LANEYES_INGRESS_SECRET", "")
+    # V5 : écoute passive des demandes DHCP (empreinte par MAC). Interface vide = toutes.
+    DHCP_ECOUTE = os.environ.get("DHCP_ECOUTE", "1") == "1"
+    DHCP_INTERFACE = os.environ.get("DHCP_INTERFACE", "")
     # Sonde mDNS à chaque scan rapide (0 = désactivée), durée d'écoute en secondes
     MDNS_SECONDES = float(os.environ.get("MDNS_SECONDES", "2.5"))
     SCAN_TIMEOUT = int(os.environ.get("SCAN_TIMEOUT", "30"))

@@ -6,8 +6,8 @@ from functools import wraps
 from flask import Blueprint, Response, current_app, jsonify, redirect, render_template, request, session
 from sqlalchemy import and_, func, or_
 
-from app import alertes, auth, db, ha, jetons, kube, reseaux, statuts, systeme
-from app.models import Device, Geste, Notification, PortEvent, ScanRecord, ScanEvent
+from app import alertes, auth, db, dhcp, ha, jetons, kube, reseaux, statuts, systeme
+from app.models import Device, EmpreinteDhcp, Geste, Notification, PortEvent, ScanRecord, ScanEvent
 from app.scanner import _get_local_info, quick_scan, deep_scan
 from config import Config
 
@@ -296,7 +296,10 @@ def api_cluster():
 @main.route("/api/devices/<int:device_id>")
 def api_device_detail(device_id):
     device = db.get_or_404(Device, device_id)
-    return jsonify(_dict(device, _suggestions()))
+    d = _dict(device, _suggestions())
+    empreinte = db.session.get(EmpreinteDhcp, device.mac_address)  # V5 : None si jamais vue en DHCP
+    d["dhcp"] = empreinte.to_dict() if empreinte else None
+    return jsonify(d)
 
 
 @main.route("/api/devices/<int:device_id>", methods=["PUT"])
@@ -658,6 +661,12 @@ def metrics():
         lignes += [f'laneyes_dernier_scan_succes{{type="{type_}"}} {0 if ev.status == "failed" else 1}',
                    f'laneyes_dernier_scan_duree_secondes{{type="{type_}"}} {(ev.duration_ms or 0) / 1000:.3f}',
                    f'laneyes_dernier_scan_horodatage_secondes{{type="{type_}"}} {debut:.0f}']
+    lignes += ["# HELP laneyes_dhcp_ecoute Écoute DHCP passive active (1) ou non (0).",
+               "# TYPE laneyes_dhcp_ecoute gauge", f"laneyes_dhcp_ecoute {1 if dhcp.etat['active'] else 0}",
+               "# HELP laneyes_dhcp_paquets_total Demandes DHCP (DISCOVER, REQUEST) lues depuis le démarrage.",
+               "# TYPE laneyes_dhcp_paquets_total counter", f"laneyes_dhcp_paquets_total {dhcp.etat['paquets']}",
+               "# HELP laneyes_dhcp_empreintes Empreintes DHCP connues (une par MAC).",
+               "# TYPE laneyes_dhcp_empreintes gauge", f"laneyes_dhcp_empreintes {EmpreinteDhcp.query.count()}"]
     return Response("\n".join(lignes) + "\n", mimetype="text/plain; version=0.0.4")
 
 
