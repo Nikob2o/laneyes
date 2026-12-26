@@ -1,6 +1,7 @@
 flask>=3.0
 flask-sqlalchemy>=3.1
-python-nmap>=0.7
+# Figé : la 0.8.x (24/12/2026) installe « python_nmap » et non « nmap », le serveur ne démarre plus.
+python-nmap==0.7.1
 mac-vendor-lookup>=0.1
 apscheduler>=3.10
 # V4 : registre des entités de Home Assistant (WebSocket). Pur Python, +1,7 Mo mesuré.
