@@ -22,9 +22,12 @@ logger = logging.getLogger(__name__)
 DOSSIER_SA = "/var/run/secrets/kubernetes.io/serviceaccount"
 DUREE_CACHE = 60       # secondes : la page Cluster et les noms suggérés ne relancent pas l'API à chaque clic
 DUREE_CACHE_ECHEC = 30
+# Au-delà, une valeur périmée n'est plus servie : on attend l'API, et on dit « indisponible » si
+# elle ne répond pas.
+DUREE_MAX_PERIME = 600
 
 _verrou = threading.Lock()
-_cache = {"quand": 0.0, "valeur": None}
+_cache = {"quand": 0.0, "valeur": None, "essai": 0.0, "en_cours": False, "generation": 0}
 
 
 def _connexion():
@@ -105,25 +108,52 @@ def _lire(timeout: float) -> dict:
     return {"disponible": True, "noeuds": noeuds, "pods": pods}
 
 
-def instantane(timeout: float = 5.0) -> dict:
-    """Nœuds et pods en cours, mis en cache une minute (30 s après un échec)."""
+def _lire_sans_erreur(timeout: float) -> dict:
+    try:
+        return _lire(timeout)
+    except Exception as e:  # réseau, droits (403), JSON : la vue Cluster dit « indisponible »
+        logger.warning("API Kubernetes injoignable : %s", e)
+        return {"disponible": False, "raison": f"API Kubernetes injoignable ({type(e).__name__})."}
+
+
+def _rafraichir(timeout: float, generation: int):
+    """Relit l'API hors requête. Un échec laisse la valeur précédente en place."""
+    valeur = _lire_sans_erreur(timeout)
     with _verrou:
-        valeur, quand = _cache["valeur"], _cache["quand"]
-        duree = DUREE_CACHE if valeur and valeur.get("disponible") else DUREE_CACHE_ECHEC
-        if valeur is not None and time.monotonic() - quand < duree:
-            return valeur
-        try:
-            valeur = _lire(timeout)
-        except Exception as e:  # réseau, droits (403), JSON : la vue Cluster dit « indisponible »
-            logger.warning("API Kubernetes injoignable : %s", e)
-            valeur = {"disponible": False, "raison": f"API Kubernetes injoignable ({type(e).__name__})."}
+        if generation != _cache["generation"]:
+            return  # cache vidé entre-temps
+        _cache["en_cours"] = False
+        if valeur.get("disponible"):
+            _cache.update(valeur=valeur, quand=time.monotonic())
+
+
+def instantane(timeout: float = 5.0) -> dict:
+    """Nœuds et pods en cours, mis en cache une minute (30 s après un échec).
+
+    Une valeur périmée est rendue tout de suite et relue en arrière-plan : quand le nœud de
+    contrôle est chargé, l'API met plusieurs secondes, et aucune page ne doit les attendre
+    (mesuré le 27/12/2026 : /api/devices à 3,4 s cache expiré, 0,3 s sinon)."""
+    with _verrou:
+        valeur, maintenant = _cache["valeur"], time.monotonic()
+        if valeur is not None:
+            age = maintenant - _cache["quand"]
+            disponible = valeur.get("disponible")
+            if age < (DUREE_CACHE if disponible else DUREE_CACHE_ECHEC):
+                return valeur
+            if disponible and age < DUREE_MAX_PERIME:
+                if not _cache["en_cours"] and maintenant - _cache["essai"] >= DUREE_CACHE_ECHEC:
+                    _cache.update(en_cours=True, essai=maintenant)
+                    threading.Thread(target=_rafraichir, args=(timeout, _cache["generation"]),
+                                     daemon=True).start()
+                return valeur
+        valeur = _lire_sans_erreur(timeout)
         _cache.update(valeur=valeur, quand=time.monotonic())
         return valeur
 
 
 def vider_cache():
     with _verrou:
-        _cache.update(valeur=None, quand=0.0)
+        _cache.update(valeur=None, quand=0.0, essai=0.0, en_cours=False, generation=_cache["generation"] + 1)
 
 
 def noms_suggeres(donnees: dict) -> dict:
