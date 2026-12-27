@@ -299,6 +299,7 @@ def api_device_detail(device_id):
     d = _dict(device, _suggestions())
     empreinte = db.session.get(EmpreinteDhcp, device.mac_address)  # V5 : None si jamais vue en DHCP
     d["dhcp"] = empreinte.to_dict() if empreinte else None
+    d["blocage_refuse"] = statuts.protection(device)
     return jsonify(d)
 
 

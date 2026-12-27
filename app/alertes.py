@@ -54,7 +54,9 @@ def _actions(device_id):
     device = db.session.get(Device, device_id)
     if device is None or classer(device.ip_address) != "maison":
         return []
-    peut_bloquer = ha.configure() and device.statut != "bloque"  # déjà bloqué (mode strict) : Accepter seul
+    from app import statuts
+    # Déjà bloqué (mode strict), box ou nœud : Accepter seul.
+    peut_bloquer = ha.configure() and device.statut != "bloque" and not statuts.protection(device)
     gestes = [("accepte", "Accepter")] + ([("bloque", "Bloquer")] if peut_bloquer else [])
     return [{"action": "http", "label": libelle, "url": f"{base}/api/actions", "method": "POST",
              "headers": {"Authorization": "Bearer " + jetons.creer(geste, device.id, device.mac_address)},

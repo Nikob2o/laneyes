@@ -7,13 +7,14 @@ Le statut voulu est enregistré même si Home Assistant ne peut pas appliquer le
 configuré, entité absente, panne) : il le sera quand l'entité apparaîtra (`reappliquer`).
 Chaque geste est consigné (table gestes).
 """
+import ipaddress
 import logging
 import re
 from datetime import datetime, timezone
 
-from app import db, ha
+from app import db, ha, kube
 from app.models import Device, Geste
-from app.reseaux import classer
+from app.reseaux import classer, maison
 
 logger = logging.getLogger(__name__)
 STATUTS = ("attente", "accepte", "bloque")
@@ -23,6 +24,29 @@ def _maintenant():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def protection(device: Device) -> str | None:
+    """Pourquoi cette machine ne se bloque pas à la demande, ou None : la box et les nœuds du
+    cluster, à qui couper Internet arrêterait images, certificats et accès à distance.
+
+    Elle se reconnaît à sa MAC, jamais à sa seule IP : un intrus qui prend leur adresse reste
+    bloquable. C'est la MAC du bail fixe quand il y en a un, sinon la première fiche connue à
+    cette adresse."""
+    ip = device.ip_address
+    reseau = maison()
+    if reseau and ip == str(reseau[0].network_address + 1):
+        role = "la box du réseau"
+    else:
+        noeuds = kube.instantane().get("noeuds", [])
+        if not any(ip in n["ips"] for n in noeuds):
+            return None
+        role = "un nœud du cluster"
+    bail = next((mac for mac, adresse in baux_fixes().items() if adresse == ip), None)
+    if bail is None:
+        premiere = Device.query.filter_by(ip_address=ip).order_by(Device.first_seen, Device.id).first()
+        bail = (premiere.mac_address if premiere else "").upper()
+    return f"{role} ne se bloque pas" if (device.mac_address or "").upper() == bail else None
+
+
 def appliquer(device: Device, statut: str, origine: str, client: str | None = None) -> Geste:
     """Enregistre le statut voulu, puis tente de l'appliquer dans Home Assistant."""
     if statut not in STATUTS:
@@ -30,6 +54,9 @@ def appliquer(device: Device, statut: str, origine: str, client: str | None = No
     if classer(device.ip_address) == "cluster" and statut == "bloque":
         # Un appareil se reconnaît à sa MAC : une IPv6 seule se bloque aussi. Pas le cluster.
         raise ValueError("un pod du cluster ne se bloque pas")
+    # Le mode strict n'est pas concerné : il ne vise que des MAC jamais vues (décision du 29/11).
+    if statut == "bloque" and origine != "strict" and (raison := protection(device)):
+        raise ValueError(raison)
     device.statut, device.statut_le = statut, _maintenant()
     if origine == "strict":
         device.statut_auto = True

@@ -555,6 +555,8 @@ async function chargerAcces(d) {
     if (bloc.hidden) return;
     $$("[data-statut]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.statut === d.statut)));
     $("#fiche-acces-auto").hidden = !(d.statut === "bloque" && d.statut_auto);
+    // Box et nœuds : le serveur refuse le blocage, le bouton n'est pas proposé.
+    $('[data-statut="bloque"]').hidden = Boolean(d.blocage_refuse) && d.statut !== "bloque";
     const reel = $("#fiche-acces-reel");
     reel.textContent = "Lecture de Home Assistant…";
     let a;
