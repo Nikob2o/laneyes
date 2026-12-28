@@ -16,6 +16,7 @@
     <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='carte.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='zoom.css') }}">
 </head>
 <body class="application">
 <header class="bandeau-haut">
@@ -331,6 +332,7 @@
 
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 <script src="{{ url_for('static', filename='carte.js') }}"></script>
+<script src="{{ url_for('static', filename='zoom.js') }}"></script>
 <script>afficherVue(); direModificationPerdue();</script>
 </body>
 </html>

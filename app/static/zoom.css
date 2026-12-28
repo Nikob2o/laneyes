@@ -1,0 +1,33 @@
+/* Laneyes — zoom dans l'hologramme */
+#scene{touch-action:none} #scene button{touch-action:none}
+#zoom{position:absolute;inset:0;pointer-events:none} #zoom .n{pointer-events:auto}
+.dedans .n{transition:none;transform:translate(var(--x),var(--y)) scale(var(--t,1));transform-origin:50% 23px;will-change:transform,opacity}
+.n[hidden]{display:none}
+.n.coeur b,.n.coeur small{visibility:hidden} .n.coeur{pointer-events:none!important}
+.dedans #noeuds>.liaison,.dedans #noeuds>.grappe,.dedans #legende{animation:none!important;opacity:0!important;pointer-events:none;transition:opacity .15s}
+.z .l{box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 60%,transparent),0 0 20px -6px var(--c)}
+.z.alerte{--c:var(--rouge)!important}
+#temps{transition:opacity .3s} .zoome #temps{opacity:.0;pointer-events:none;visibility:hidden}
+#fil{position:absolute;left:14px;top:4px;right:14px;display:flex;align-items:center;gap:4px;z-index:3;font-size:13px;color:var(--doux);animation:fondu .3s both;pointer-events:none}
+#fil[hidden]{display:none} #fil>*{pointer-events:auto;white-space:nowrap}
+#vue-carte #fil button{padding:8px 8px;border-radius:99px;color:var(--doux)} #fil b{padding:8px;font-weight:500;color:var(--texte);overflow:hidden;text-overflow:ellipsis} #fil i{font-style:normal;color:var(--pale)}
+#vue-carte #fil .reculer{flex:none;width:40px;height:40px;padding:0;font-size:22px;line-height:1;color:var(--texte);border:1px solid var(--bord);background:#0a1a20}
+#vue-carte #fil button:hover{color:var(--texte)}
+#coeur{position:absolute;left:0;top:0;width:210px;text-align:center;pointer-events:none;padding-top:62px;font-size:12px;color:var(--doux)}
+#coeur::before{content:"";position:absolute;z-index:-1;inset:50px 0 -14px;background:radial-gradient(closest-side,#07161c 62%,transparent)}
+#volet{touch-action:pan-y}
+#coeur h2{font-size:17px;font-weight:500;color:var(--texte)} #coeur p{margin:3px 0 0}
+#coeur .mesures{display:flex;justify-content:center;gap:12px} #coeur .mesures b{font:500 13px var(--mono);color:var(--texte)} #coeur .cpu{color:var(--iris)} #coeur .mem{color:var(--menthe)}
+#vue-carte #coeur .vers-fiche{pointer-events:auto;margin-top:8px;padding:6px 14px;border-radius:99px;border:1px solid var(--bord);background:#0a1a20;color:var(--texte)}
+#volet{position:absolute;left:52%;top:50%;transform:translateY(-50%);width:min(420px,42%);max-height:calc(100% - 70px);overflow:auto;padding:22px 24px;border-radius:26px;border:1px solid color-mix(in srgb,var(--c) 40%,transparent);background:#081820}
+#volet h2{font-size:22px;font-weight:500;overflow-wrap:anywhere} #volet .role{margin:4px 0 12px;color:var(--doux)}
+#volet dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 18px;margin:12px 0 16px;font-size:13px} #volet dt{color:var(--doux)} #volet dd{margin:0;overflow-wrap:anywhere}
+.etat-pod{display:flex;align-items:center;gap:9px;margin:0} .etat-pod i{width:9px;height:9px;border-radius:50%;background:var(--menthe);box-shadow:0 0 10px var(--menthe)} .etat-pod.mal i{background:var(--rouge);box-shadow:0 0 10px var(--rouge)}
+#volet .btn{display:inline-flex;align-items:center;text-decoration:none}
+@media (max-width:760px){
+  .dedans .n{transform-origin:50% 20px}
+  #fil{left:10px;right:10px;top:0;font-size:12px;gap:0}
+  #coeur{width:176px;padding-top:50px;font-size:11px} #coeur h2{font-size:15px} #coeur .mesures{gap:9px} #coeur .mesures b{font-size:12px}
+  .z b{-webkit-line-clamp:2!important} .z{--w:94px} .z.seul{--w:118px}
+  #volet{left:12px;right:12px;top:auto;bottom:4px;transform:none;width:auto;max-height:calc(100% - 184px);padding:16px 18px;border-radius:22px} #volet h2{font-size:19px} #volet dl{gap:5px 14px;margin:10px 0 12px}
+}

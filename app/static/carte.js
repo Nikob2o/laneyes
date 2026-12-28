@@ -90,7 +90,7 @@ function integrer(data) {
   ESPACES = Object.keys(n).sort((a, b) => n[b] - n[a] || a.localeCompare(b));
   for (const a of APP) {
     let e = EL.get(a.id);
-    if (!e) { e = creer(a.genre, () => vue === "cluster" && a.k3s ? ouvrirNoeud(a) : a.pseudo ? null : ouvrirFiche(a.id)); EL.set(a.id, e); }
+    if (!e) { e = creer(a.genre, () => a.k3s && window.Zoom && Zoom.ouvrir(a) ? null : a.pseudo ? null : ouvrirFiche(a.id)); EL.set(a.id, e); }
     if (e.dataset.genre !== a.genre) { e.dataset.genre = a.genre; e.querySelector(".l").innerHTML = icone(a.genre); }
   }
   if (etaitDirect || instant > derniere()) instant = derniere();
@@ -233,7 +233,7 @@ function placerMaison() {
     }
   }
   const pods = D.cluster.pods.length;
-  if (D.cluster.disponible) etiquette([W - (tel ? 82 : 100), tel ? 14 : 36], `Cluster k3s · ${pods} pods`, 'grappe', () => { vue = 'cluster'; t0 = performance.now(); placer(); });
+  if (D.cluster.disponible) etiquette([W - (tel ? 82 : 100), tel ? 14 : 36], `Cluster k3s · ${pods} pods`, 'grappe', () => { location.hash = '#/cluster'; });
   const vus = AUTRES.filter(a => !a.liaison && existe(a)).length, E = D.livebox.etat;
   S('#legende').classList.toggle('a-dire', E !== 'direct');  /* petit écran : montrée seulement s'il manque une source */
   S('#legende').innerHTML = E === 'direct'
@@ -305,6 +305,15 @@ function lumiere(t, p) {
 function dessiner(now) {
   const t = calme.matches ? 0 : now / 1000, p = calme.matches ? 1 : Math.max(0, Math.min((now - t0) / 1100, 1)) /* l'image peut dater d'avant le clic */, doux = 1 - (1 - p) ** 3;
   g.clearRect(0, 0, W, H);
+  const z = window.Zoom && Zoom.avancer(now);
+  if (!z) peindreReseau(now, t, doux);
+  else if (z.a > .01) {
+    g.save(); g.globalAlpha = z.a; g.translate(z.sx, z.sy); g.scale(z.k, z.k); g.translate(-z.x, -z.y);
+    peindreReseau(now, t, doux); g.restore();
+  }
+  if (window.Zoom) { Zoom.peindre(g, t); }
+}
+function peindreReseau(now, t, doux) {
   g.drawImage(fond, 0, 0, W, H);
   if (!calme.matches) lumiere(t, doux);
   for (const l of liens) {
@@ -419,7 +428,7 @@ function horloge() {
   S("#heure").textContent = texte; cur.setAttribute("aria-valuetext", texte); S("#direct").classList.toggle("actif", direct());
   document.querySelectorAll("[data-periode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.periode === periode)));
 }
-function reposer(stable = false) { S("#scene").classList.toggle("stable", stable); placer(); resume(); frise(); horloge(); animer(); }
+function reposer(stable = false) { S("#scene").classList.toggle("stable", stable); placer(); window.Zoom?.construire(); resume(); frise(); horloge(); animer(); }
 function regler(v) { instant = Math.max(0, Math.min(derniere(), +v)); reposer(true); }
 let lecture = null;
 const arreterLecture = () => { clearInterval(lecture); lecture = null; };
@@ -487,6 +496,11 @@ new ResizeObserver(() => {
   if (D) { reposer(true); dessiner(performance.now()); }
 }).observe(S("#scene"));
 
+window.CarteScene = {
+  get D() { return D; }, get APP() { return APP; }, get W() { return W; }, get H() { return H; }, get C() { return C; }, get tel() { return tel; },
+  get net() { return { e: net, px: W / 2, py: tel ? 28 : 34 }; },
+  P, EL, calme, teinte, nb, libPort, debitPort, direct, animer, reposer: () => placer(),
+};
 return {
   montrer() { visible = true; t0 = performance.now(); signature = ""; if (D) { reposer(); } charger(); },
   cacher() { visible = false; arreterLecture(); clearTimeout(minuteurLecture); cancelAnimationFrame(boucle); boucle = 0; },
