@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import traceback
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 import nmap
@@ -371,12 +372,35 @@ def _deep_scan_impl(network_cidr: str, target_ip: str | None = None) -> dict:
 
 # --- Public wrappers with event logging ---
 
+# Scans en cours dans ce processus (planifiés ou demandés) : la carte montre le balayage.
+_en_cours = []
+_en_cours_verrou = threading.Lock()
+
+
+def scan_en_cours() -> dict | None:
+    """{"type", "depuis"} du plus ancien scan en cours, ou None."""
+    with _en_cours_verrou:
+        return dict(_en_cours[0]) if _en_cours else None
+
+
+@contextmanager
+def _signaler(scan_type):
+    marque = {"type": scan_type, "depuis": datetime.now(timezone.utc).isoformat()}
+    with _en_cours_verrou:
+        _en_cours.append(marque)
+    try:
+        yield
+    finally:
+        with _en_cours_verrou:
+            _en_cours[:] = [m for m in _en_cours if m is not marque]
+
 
 def quick_scan(network_cidr: str) -> dict:
     """Run a quick scan and log the outcome as a ScanEvent."""
     started_at = datetime.now(timezone.utc)
     try:
-        result = _quick_scan_impl(network_cidr)
+        with _signaler("quick"):
+            result = _quick_scan_impl(network_cidr)
         status = "success" if result["hosts_found"] > 0 else "partial"
         message = (
             f"Found {result['hosts_found']} hosts "
@@ -426,7 +450,8 @@ def deep_scan(network_cidr: str, target_ip: str | None = None) -> dict:
     started_at = datetime.now(timezone.utc)
     target = target_ip or network_cidr
     try:
-        result = _deep_scan_impl(network_cidr, target_ip)
+        with _signaler("deep"):
+            result = _deep_scan_impl(network_cidr, target_ip)
         count = result["devices_scanned"]
         status = "success" if count > 0 else "partial"
         message = (

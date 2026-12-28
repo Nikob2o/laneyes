@@ -1,0 +1,158 @@
+"""V6 : /api/carte et liaisons de la Livebox. Fausse API Home Assistant, aucun appel réel."""
+import threading
+import time
+from datetime import timedelta
+
+import pytest
+
+from tests.conftest import maintenant
+
+MAC1, MAC2 = "AA:BB:CC:00:00:01", "AA:BB:CC:00:00:02"
+REGISTRE = [
+    {"platform": "livebox", "entity_id": "device_tracker.un", "unique_id": MAC1.lower()},
+    {"platform": "livebox", "entity_id": "device_tracker.deux", "unique_id": MAC2, "disabled_by": "integration"},
+    {"platform": "autre", "entity_id": "device_tracker.trois", "unique_id": MAC2},
+    {"platform": "livebox", "entity_id": "sensor.a", "unique_id": "S1_ETH0_rate_rx"},
+    {"platform": "livebox", "entity_id": "sensor.b", "unique_id": "S1_ETH0_rate_tx"},
+    {"platform": "livebox", "entity_id": "sensor.c", "unique_id": "S1_veip0_rate_rx"},
+    {"platform": "livebox", "entity_id": "sensor.wifi", "unique_id": "S1_vap5g0priv0_rate_rx"},
+    {"platform": "livebox", "entity_id": "binary_sensor.w", "unique_id": "S1_connectivity"},
+]
+MBIT = {"unit_of_measurement": "Mbit/s"}
+
+
+def etats(tracker="home", **attributs):
+    a = {"interface_name": "vap5g0priv0", "frequency_band": "5GHz", "signal_quality": "good", **attributs}
+    return [{"entity_id": "device_tracker.un", "state": tracker, "attributes": a},
+            {"entity_id": "sensor.a", "state": "12.5", "attributes": MBIT},
+            {"entity_id": "sensor.b", "state": "unavailable", "attributes": MBIT},
+            {"entity_id": "sensor.c", "state": "500", "attributes": {"unit_of_measurement": "kbit/s"}},
+            {"entity_id": "binary_sensor.w", "state": "on"}]
+
+
+@pytest.fixture
+def box(app, monkeypatch):
+    from app import ha, liaisons
+    app.config.update(HA_URL="http://ha.test:8123", HA_TOKEN="jeton-ha-test")
+    source = {"etats": etats(), "registres": 0, "attendre": None}
+
+    def registre():
+        source["registres"] += 1
+        return REGISTRE
+
+    def requete(methode, chemin, corps=None):
+        assert (methode, chemin) == ("GET", "/api/states")
+        if source["attendre"]:
+            source["attendre"].wait(3)
+        if source["etats"] is None:
+            raise ha.HAIndisponible("coupé")
+        return source["etats"]
+
+    monkeypatch.setattr(ha, "_lire_registre_ws", registre)
+    monkeypatch.setattr(ha, "_requete", requete)
+    liaisons.vider_cache()
+    yield source
+    liaisons.vider_cache()
+
+
+def _attendre(app, etat):
+    from app import liaisons
+    for _ in range(100):
+        with app.app_context():
+            v = liaisons.instantane()
+        if v["etat"] == etat:
+            return v
+        time.sleep(0.02)
+    raise AssertionError(f"{v['etat']} au lieu de {etat}")
+
+
+def test_liaisons_et_debits(app, box):
+    v = _attendre(app, "direct")
+    assert v["liaisons"] == {MAC1: {"interface": "vap5g0priv0", "bande": "5GHz", "signal": "good"}}
+    assert v["ports"] == {"ETH0": {"rx": 12.5, "tx": None}}  # indisponible : inconnu, pas zéro
+    assert v["internet"] == {"rx": 0.5, "tx": None, "lien": True}
+    assert v["trackers_desactives"] == 1
+
+
+@pytest.mark.parametrize("e", [etats("not_home"), etats("unavailable"), etats(restored=True),
+                               etats(interface_name=None), []])
+def test_liaison_inconnue_quand_la_box_ne_dit_rien(app, box, e):
+    box["etats"] = e
+    assert _attendre(app, "direct")["liaisons"] == {}
+
+
+def test_la_page_n_attend_jamais_home_assistant(app, client, ajouter, box):
+    ajouter(MAC1, "10.9.8.7", nom="Un")
+    box["attendre"] = threading.Event()
+    debut = time.monotonic()
+    r = client.get("/api/carte")
+    assert r.status_code == 200 and time.monotonic() - debut < 1
+    assert r.get_json()["livebox"]["etat"] == "chargement"
+    box["attendre"].set()
+    _attendre(app, "direct")
+    assert MAC1 in client.get("/api/carte").get_json()["livebox"]["liaisons"]
+
+
+def test_ha_muet_puis_revenu(app, box):
+    from app import liaisons
+    box["etats"] = None
+    v = _attendre(app, "muette")
+    assert v["liaisons"] == {} and v["internet"]["rx"] is None
+    box["etats"] = etats()
+    liaisons._cache["essai"] = float("-inf")
+    _attendre(app, "direct")
+    assert box["registres"] == 1  # la correspondance lue avant la panne resservie
+
+
+def test_valeur_trop_vieille_n_est_plus_dite_en_direct(app, box):
+    from app import liaisons
+    _attendre(app, "direct")
+    box["etats"] = None
+    liaisons._cache["quand"] -= liaisons.DUREE_MAX_PERIME
+    liaisons._cache["essai"] = float("-inf")
+    assert _attendre(app, "muette")["ports"] == {}
+
+
+def test_sans_home_assistant(client, ajouter):
+    ajouter(MAC1, "10.9.8.7")
+    c = client.get("/api/carte").get_json()
+    assert c["livebox"]["etat"] == "non_configure" and len(c["appareils"]) == 1
+
+
+def test_liaison_d_un_appareil_non_affiche_tue(app, client, box):
+    _attendre(app, "direct")
+    assert client.get("/api/carte").get_json()["livebox"]["liaisons"] == {}
+
+
+def test_presence_distingue_absent_et_pas_de_scan(app, client, ajouter):
+    from app import db
+    from app.models import ScanEvent, ScanRecord
+    i = ajouter(MAC1, "10.9.8.7")
+    t = maintenant()
+    with app.app_context():
+        for minutes, statut in ((5, "success"), (35, "success"), (65, "failed")):
+            db.session.add(ScanEvent(scan_type="quick", status=statut, started_at=t - timedelta(minutes=minutes)))
+        db.session.add(ScanRecord(device_id=i, scan_type="quick", scan_time=t - timedelta(minutes=5)))
+        db.session.commit()
+    p = client.get("/api/carte").get_json()["presence"]
+    ligne = p["appareils"][str(i)]
+    assert len(ligne) == p["cases"] == 96
+    assert ligne[-5:] == "--0-1"  # échec du scan à 65 min : inconnu, pas absent
+    p = client.get("/api/carte?periode=7j").get_json()["presence"]
+    assert len(p["appareils"][str(i)]) == 168 and p["appareils"][str(i)][-1] == "1"
+    assert client.get("/api/carte?periode=1an").status_code == 400
+
+
+def test_scan_en_cours_signale_puis_efface_meme_en_echec(app, client, monkeypatch):
+    from app import scanner
+    vus = []
+
+    def faux(reseau):
+        vus.append(client.get("/api/carte").get_json()["scan"]["en_cours"])
+        raise RuntimeError("coupé")
+
+    monkeypatch.setattr(scanner, "_quick_scan_impl", faux)
+    with app.app_context(), pytest.raises(RuntimeError):
+        scanner.quick_scan("10.9.8.0/24")
+    assert vus[0]["type"] == "quick"
+    assert client.get("/api/carte").get_json()["scan"]["en_cours"] is None

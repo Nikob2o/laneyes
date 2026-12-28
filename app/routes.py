@@ -6,7 +6,7 @@ from functools import wraps
 from flask import Blueprint, Response, current_app, jsonify, redirect, render_template, request, session
 from sqlalchemy import and_, func, or_
 
-from app import alertes, auth, db, dhcp, ha, jetons, kube, reseaux, statuts, systeme
+from app import alertes, auth, carte, db, dhcp, ha, jetons, kube, liaisons, reseaux, scanner, statuts, systeme
 from app.models import Device, EmpreinteDhcp, Geste, Notification, PortEvent, ScanRecord, ScanEvent
 from app.scanner import _get_local_info, quick_scan, deep_scan
 from config import Config
@@ -277,20 +277,50 @@ def _noeud_local(donnees) -> str | None:
     return None
 
 
-@main.route("/api/cluster")
-def api_cluster():
-    """Vue Cluster, en direct depuis l'API Kubernetes : rien n'est enregistré."""
-    donnees = kube.instantane()
+def _vue_cluster(donnees) -> dict:
     cidrs = [str(r) for r in reseaux.cluster()]
     if not donnees.get("disponible"):
-        return jsonify({"disponible": False, "raison": donnees.get("raison"), "cidrs": cidrs})
+        return {"disponible": False, "raison": donnees.get("raison"), "cidrs": cidrs}
     pods = [p for p in donnees["pods"] if reseaux.classer(p["ip"]) == "cluster"]
     ici = _noeud_local(donnees)
     par_noeud = {}
     for p in pods:
         par_noeud[p["noeud"]] = par_noeud.get(p["noeud"], 0) + 1
     noeuds = [{**n, "pods": par_noeud.get(n["nom"], 0), "ici": n["nom"] == ici} for n in donnees["noeuds"]]
-    return jsonify({"disponible": True, "cidrs": cidrs, "noeud_local": ici, "noeuds": noeuds, "pods": pods})
+    return {"disponible": True, "cidrs": cidrs, "noeud_local": ici, "noeuds": noeuds, "pods": pods}
+
+
+@main.route("/api/cluster")
+def api_cluster():
+    """Vue Cluster, en direct depuis l'API Kubernetes : rien n'est enregistré."""
+    return jsonify(_vue_cluster(kube.instantane()))
+
+
+@main.route("/api/carte")
+def api_carte():
+    """Tout l'écran d'accueil en une requête : appareils, cluster, liaisons, débits, présence.
+    Home Assistant n'y est jamais attendu ; l'API Kubernetes ne l'est que sans relevé récent
+    (premier appel après un démarrage)."""
+    periode = request.args.get("periode", "24h")
+    if periode not in carte.PERIODES:
+        return jsonify({"error": "période inconnue"}), 400
+    maintenant = _maintenant()
+    suggestions = _suggestions()
+    devices = Device.query.filter(_visible()).order_by(Device.id).all()
+    dernier = ScanEvent.query.filter_by(scan_type="quick").order_by(ScanEvent.started_at.desc()).first()
+    releve = liaisons.instantane()
+    # La Livebox voit aussi des machines que Laneyes n'affiche pas (archivées) : on ne les envoie pas.
+    macs = {(d.mac_address or "").upper() for d in devices}
+    releve["liaisons"] = {m: v for m, v in releve["liaisons"].items() if m in macs}
+    return jsonify({
+        "maintenant": maintenant.isoformat(),
+        "appareils": [{**_dict(d, suggestions), "blocage_refuse": statuts.protection(d)} for d in devices],
+        "cluster": _vue_cluster(kube.instantane()),
+        "livebox": releve,
+        "presence": carte.presence({d.id for d in devices}, periode, maintenant),
+        "scan": {"en_cours": scanner.scan_en_cours(), "dernier": dernier.to_dict() if dernier else None,
+                 "cadence_minutes": current_app.config.get("AUTO_SCAN_MINUTES", 0)},
+    })
 
 
 @main.route("/api/devices/<int:device_id>")
