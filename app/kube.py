@@ -72,6 +72,25 @@ def _nom_app(pod: dict) -> tuple[str, str]:
     return nom, ""
 
 
+_UNITES = {"Ki": 2 ** 10, "Mi": 2 ** 20, "Gi": 2 ** 30, "k": 1e3, "M": 1e6, "G": 1e9, "": 1}
+
+
+def _mio(quantite) -> float | None:
+    m = re.match(r"^(\d+(?:\.\d+)?)(Ki|Mi|Gi|k|M|G|)$", str(quantite or ""))
+    return float(m.group(1)) * _UNITES[m.group(2)] / 2 ** 20 if m else None
+
+
+def _sante(pod: dict) -> dict:
+    """Pour le zoom : prêt, redémarrages, ancienneté, conteneurs, limite de mémoire (Mio, tous conteneurs)."""
+    etats = pod["status"].get("containerStatuses") or []
+    limites = [_mio(((c.get("resources") or {}).get("limits") or {}).get("memory")) for c in pod["spec"].get("containers") or []]
+    return {"pret": bool(etats) and all(c.get("ready") for c in etats),
+            "redemarrages": sum(c.get("restartCount", 0) for c in etats),
+            "depuis": pod["status"].get("startTime"),
+            "conteneurs": [c["name"] for c in etats],
+            "limite": round(sum(limites)) if limites and None not in limites else None}
+
+
 def _lire(timeout: float) -> dict:
     connexion = _connexion()
     if connexion is None:
@@ -102,6 +121,7 @@ def _lire(timeout: float) -> dict:
             "namespace": p["metadata"]["namespace"],
             "ip": p["status"].get("podIP"), "noeud": p["spec"].get("nodeName"),
             "reseau_hote": bool(p["spec"].get("hostNetwork")),
+            **_sante(p),
         })
     pods.sort(key=lambda x: (x["noeud"] or "", x["namespace"], x["app"]))
     noeuds.sort(key=lambda x: x["nom"])

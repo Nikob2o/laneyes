@@ -59,8 +59,8 @@ def _requete(methode, chemin, corps=None):
     return json.loads(texte) if texte else None
 
 
-def _lire_registre_ws() -> list[dict]:
-    """Une connexion WebSocket courte : authentification, une commande, fermeture."""
+def _commande_ws(commande: dict):
+    """Une connexion WebSocket courte : authentification, une commande de lecture, fermeture."""
     import websocket  # importé ici : pas chargé quand HA n'est pas configuré
 
     url = re.sub(r"^http", "ws", _base()) + "/api/websocket"
@@ -71,15 +71,19 @@ def _lire_registre_ws() -> list[dict]:
         ws.send(json.dumps({"type": "auth", "access_token": current_app.config["HA_TOKEN"]}))
         if json.loads(ws.recv()).get("type") != "auth_ok":
             raise HAIndisponible("jeton refusé par Home Assistant")
-        ws.send(json.dumps({"id": 1, "type": "config/entity_registry/list"}))
+        ws.send(json.dumps({"id": 1, **commande}))
         while True:
             msg = json.loads(ws.recv())
             if msg.get("id") == 1:
                 if not msg.get("success"):
-                    raise HAIndisponible(f"registre refusé : {msg.get('error')}")
-                return msg.get("result") or []
+                    raise HAIndisponible(f"{commande['type']} refusé : {msg.get('error')}")
+                return msg.get("result")
     finally:
         ws.close()
+
+
+def _lire_registre_ws() -> list[dict]:
+    return _commande_ws({"type": "config/entity_registry/list"}) or []
 
 
 def table_depuis_registre(entites: list[dict]) -> dict:

@@ -1,12 +1,13 @@
 import hmac
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
 from flask import Blueprint, Response, current_app, jsonify, redirect, render_template, request, session
 from sqlalchemy import and_, func, or_
 
-from app import alertes, auth, carte, db, dhcp, ha, jetons, journal, kube, liaisons, reseaux, scanner, statuts, systeme
+from app import alertes, auth, carte, db, dhcp, ha, jetons, journal, kube, liaisons, mesures, reseaux, scanner, statuts, systeme
 from app.models import Device, EmpreinteDhcp, Geste, Notification, PortEvent, ScanRecord, ScanEvent
 from app.scanner import _get_local_info, quick_scan, deep_scan
 from config import Config
@@ -281,13 +282,18 @@ def _vue_cluster(donnees) -> dict:
     cidrs = [str(r) for r in reseaux.cluster()]
     if not donnees.get("disponible"):
         return {"disponible": False, "raison": donnees.get("raison"), "cidrs": cidrs}
-    pods = [p for p in donnees["pods"] if reseaux.classer(p["ip"]) == "cluster"]
+    # Seulement ce que lisent la carte et la liste ; la santé des pods est servie au zoom.
+    pods = [{c: p.get(c) for c in ("nom", "app", "suffixe", "namespace", "ip", "noeud", "reseau_hote")}
+            for p in donnees["pods"] if reseaux.classer(p["ip"]) == "cluster"]
     ici = _noeud_local(donnees)
     par_noeud = {}
     for p in pods:
         par_noeud[p["noeud"]] = par_noeud.get(p["noeud"], 0) + 1
     noeuds = [{**n, "pods": par_noeud.get(n["nom"], 0), "ici": n["nom"] == ici} for n in donnees["noeuds"]]
-    return {"disponible": True, "cidrs": cidrs, "noeud_local": ici, "noeuds": noeuds, "pods": pods}
+    return {"disponible": True, "cidrs": cidrs, "noeud_local": ici, "noeuds": noeuds, "pods": pods,
+            # Hors des comptes de la carte (ils ont l'adresse du nœud), mais montrés sur leur nœud au zoom.
+            "pods_hote": [{c: p.get(c) for c in ("nom", "app", "namespace", "noeud")}
+                          for p in donnees["pods"] if p.get("reseau_hote")]}
 
 
 @main.route("/api/cluster")
@@ -327,6 +333,19 @@ def api_carte():
         "scan": {"en_cours": scanner.scan_en_cours(), "dernier": dernier.to_dict() if dernier else None,
                  "cadence_minutes": current_app.config.get("AUTO_SCAN_MINUTES", 0)},
     })
+
+
+@main.route("/api/zoom/noeud/<nom>")
+def api_zoom_noeud(nom):
+    vue = mesures.cluster(nom, kube.instantane())
+    return jsonify(vue) if vue else (jsonify({"error": "nœud inconnu"}), 404)
+
+
+@main.route("/api/zoom/port/<port>")
+def api_zoom_port(port):
+    if not re.fullmatch(r"ETH\d", port):
+        return jsonify({"error": "port inconnu"}), 404
+    return jsonify(mesures.debits(port))
 
 
 @main.route("/api/devices/<int:device_id>")

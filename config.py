@@ -26,6 +26,8 @@ class Config:
     # Au-delà de ce nombre de nouveaux appareils dans un même scan, une seule alerte résumée
     ALERTE_RESUME_AU_DELA = int(os.environ.get("ALERTE_RESUME_AU_DELA", "5"))
     # V4 : Home Assistant (intégration livebox, interrupteurs « accès Internet »)
+    # CPU et mémoire du zoom, en lecture seule ; injoignable, le zoom le dit et marche sans.
+    PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", "http://monitoring-kube-prometheus-prometheus.monitoring:9090")
     HA_URL = os.environ.get("HA_URL", "")
     HA_TOKEN = os.environ.get("HA_TOKEN", "")
     # Clé HMAC des boutons Accepter / Bloquer des notifications ntfy (scellée par ops)
