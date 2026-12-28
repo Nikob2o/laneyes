@@ -371,7 +371,7 @@ textarea:focus { border-color: var(--accent); }
     border: 1px dashed var(--filet-fort); }
 .puce-bloque { color: #f0a5a7; border: 1px solid rgba(255, 107, 118, 0.5); }
 .segments-statut button[data-statut="bloque"][aria-pressed="true"] { background: rgba(255, 107, 118, 0.18); color: #f0a5a7; }
-.acces-reel { flex-wrap: wrap; }
+.acces-reel { align-items: baseline; }
 .ecart { flex-basis: 100%; color: #f0a5a7; font-size: 12px; }
 #fiche-acces > p { margin: 0; }
 .page-connexion { display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 24px 16px; }

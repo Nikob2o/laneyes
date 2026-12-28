@@ -132,3 +132,8 @@ button.n:hover .l{transform:scale(1.14)}
 /* iPhone : la troisième ligne devient une pastille « ? » sur l'icône */
 @media (max-width:760px){.n.double small em{position:absolute;left:calc(50% + 9px);top:-5px;width:17px;height:17px;border-radius:50%;background:var(--ambre);font-size:0}
 .n.double small em::after{content:"?";display:block;font:700 12px/17px var(--mono);color:#1a1002;text-align:center;text-shadow:none}}
+/* iPhone : les appareils se touchent presque ; l'onde d'alerte bat vers l'intérieur et ne barre pas le nom du voisin */
+@keyframes onde-serree{from{transform:scale(1);opacity:.9}to{transform:scale(.72);opacity:0}}
+@media (max-width:760px){.n .l::before{inset:-3px}
+.n.bloque .l::after,.n.alerte .l::after,.n.inconnu .l::after{inset:-3px;animation-name:onde-serree}}
+@media (max-width:760px){.n:not(.centre):not(.cote) .l+b{margin-top:4px} .n small{line-height:1.1} .cluster .n:not(.centre) .l+b{margin-top:34px}}

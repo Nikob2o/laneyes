@@ -494,8 +494,8 @@ async function chargerAcces(d) {
         : refus ? "La Livebox n'a pas d'interrupteur pour cet appareil." : "La Livebox n'a pas encore d'interrupteur pour cet appareil : un blocage serait enregistré, mais sans effet tant qu'elle n'en présente pas.";
     else if (r.raison) texte = r.raison + ".";
     else texte = r.etat === "off" ? "Livebox : accès Internet coupé." : r.etat === "on" ? "Livebox : accès Internet ouvert." : `Livebox : ${r.etat}.`;
-    reel.innerHTML = `<span class="point ${r.ecart ? "point-echec" : !r.etat ? "point-attente" : r.etat === "off" ? "point-horsligne" : "point-enligne"}" aria-hidden="true"></span>${esc(texte)}` +
-        (r.ecart ? `<span class="ecart">Écart : voulu « ${esc(STATUTS[a.statut])} », Home Assistant dit l'inverse.</span>` : "");
+    reel.innerHTML = `<span class="point ${r.ecart ? "point-echec" : !r.etat ? "point-attente" : r.etat === "off" ? "point-horsligne" : "point-enligne"}" aria-hidden="true"></span><span>${esc(texte)}` +
+        (r.ecart ? `<br><span class="ecart">Écart : voulu « ${esc(STATUTS[a.statut])} », Home Assistant dit l'inverse.</span>` : "") + "</span>";
     $("#fiche-gestes").innerHTML = a.gestes.length ? `<ul class="historique">${a.gestes.map((g) => `
         <li>
             <span class="mono">${esc(dateHeure(g.quand))}</span>
