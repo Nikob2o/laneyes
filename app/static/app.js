@@ -1,12 +1,12 @@
-/* Laneyes — interface (refonte du 26/11/2026).
-   Sans bibliothèque : la courbe est une SVG, les vues se choisissent par l'ancre (#/…). */
+/* Laneyes — les pages, la fiche et les gestes. La carte d'accueil est dans carte.js.
+   Sans bibliothèque ; les vues se choisissent par l'ancre (#/…). */
 "use strict";
 
 const etat = {
-    vue: "ensemble",
+    vue: "carte",
     filtreEtat: "online",
     aIdentifier: false,
-    reseau: null,         // "maison" : la vue Appareils restreinte au LAN
+    tri: null,            // {cle, sens} : colonne choisie dans la liste des appareils
     noeud: "tous",        // filtre de la liste des pods
     recherche: "",
     journal: "tous",
@@ -189,27 +189,30 @@ function lireAncre() {
     const ancre = location.hash.replace(/^#\/?/, "");
     if (ancre === "appareils") return { vue: "appareils", aIdentifier: false };
     if (ancre === "a-identifier") return { vue: "appareils", aIdentifier: true };
-    if (ancre === "maison") return { vue: "appareils", aIdentifier: false, reseau: "maison" };
+    if (ancre === "maison") return { vue: "appareils", aIdentifier: false };  // ancien lien
     if (ancre === "cluster") return { vue: "cluster" };
     if (ancre === "journal") return { vue: "journal" };
     if (ancre === "alertes") return { vue: "alertes" };
     const fiche = /^appareil\/(\d+)$/.exec(ancre);  // lien des notifications ntfy
     if (fiche) return { vue: "appareils", aIdentifier: false, fiche: fiche[1] };
-    return { vue: "ensemble" };
+    return { vue: "carte" };
 }
 
 function afficherVue() {
     const cible = lireAncre();
     etat.vue = cible.vue;
     $$(".vue").forEach((v) => { v.hidden = true; });
-    $$(".nav a, .reseaux a").forEach((a) => a.removeAttribute("aria-current"));
-    const nav = location.hash.replace(/^#\/?/, "") || "ensemble";
-    const lien = $(`[data-vue="${nav === "" ? "ensemble" : nav}"]`) || $('.nav a[data-vue="ensemble"]');
-    lien.setAttribute("aria-current", "page");
+    $$(".nav a").forEach((a) => a.removeAttribute("aria-current"));
+    const nav = cible.vue === "appareils" ? (cible.aIdentifier ? "a-identifier" : "appareils") : cible.vue === "cluster" ? "carte" : cible.vue;
+    $(`[data-vue="${nav}"]`).setAttribute("aria-current", "page");
+    const carte = cible.vue === "carte";
+    document.body.classList.toggle("sur-carte", carte);
+    $("#cadre").hidden = carte;
+    $("#resume").hidden = !carte;
+    if (!carte) Carte.cacher();
 
     if (cible.vue === "appareils") {
         etat.aIdentifier = cible.aIdentifier;
-        etat.reseau = cible.reseau || null;
         // « Appareils » s'ouvre sur les appareils en ligne ; « À identifier » et une recherche, sur tous.
         etat.filtreEtat = cible.aIdentifier || etat.recherche ? "all" : "online";
         $("#filtre-a-identifier").checked = etat.aIdentifier;
@@ -229,8 +232,8 @@ function afficherVue() {
         $("#vue-journal").hidden = false;
         chargerJournal();
     } else {
-        $("#vue-ensemble").hidden = false;
-        chargerEnsemble();
+        $("#vue-carte").hidden = false;
+        Carte.montrer();
     }
     chargerComptes();
 }
@@ -240,12 +243,6 @@ async function chargerComptes() {
         const c = await api("/api/devices/counts");
         $("#compte-appareils").textContent = c.total;
         $("#compte-a-identifier").textContent = c.a_identifier;
-        $("#compte-maison").textContent = c.maison_online;
-        $("#compte-cluster").textContent = c.cluster_pods == null ? "—" : c.cluster_pods;
-        if (etat.vue === "appareils" && etat.reseau === "maison") {
-            const st = $("#sous-titre-appareils");
-            st.textContent = `${st.dataset.cidr} · ${c.maison_online} en ligne · ${c.maison_a_identifier} à identifier`;
-        }
         $("#seg-online").textContent = c.online;
         $("#seg-offline").textContent = c.offline;
         $("#seg-all").textContent = c.total;
@@ -255,152 +252,31 @@ async function chargerComptes() {
     }
 }
 
-// --- Vue d'ensemble -------------------------------------------------------
-
-async function chargerEnsemble() {
-    let data;
-    try {
-        data = await api("/api/dashboard");
-    } catch (e) {
-        annoncer("Impossible de charger la vue d'ensemble.", true);
-        return;
-    }
-    const s = data.stats;
-    $("#ch-enligne").textContent = s.online;
-    $("#ch-enligne-pied").textContent = `sur ${s.total_devices} appareil${s.total_devices > 1 ? "s" : ""} connu${s.total_devices > 1 ? "s" : ""}`;
-    $("#ch-nouveaux").textContent = s.new_this_week;
-    const debutSemaine = new Date(Date.now() - 7 * 86400000);
-    $("#ch-nouveaux-pied").textContent = `première apparition depuis le ${debutSemaine.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })}`;
-    $("#ch-a-identifier").textContent = s.unnamed;
-    $("#ch-fantomes").textContent = s.ghosts;
-    $("[data-archiver-fantomes]").disabled = s.ghosts === 0;
-    $("#lien-enligne").textContent = `Les ${s.online} appareils en ligne`;
-
-    const scan = s.last_scan;
-    const etatScan = $("#etat-scan");
-    if (scan) {
-        const ok = scan.status !== "failed";
-        const morceaux = [`Dernier scan ${ilYaPhrase(scan.started_at)}`];
-        if (ok) morceaux.push(`${scan.hosts_found} hôte${scan.hosts_found > 1 ? "s" : ""}`);
-        else morceaux.push("échec");
-        if (scan.duration_ms != null) morceaux.push(duree(scan.duration_ms));
-        etatScan.innerHTML = `<span class="point ${ok ? "point-enligne" : "point-echec"}" aria-hidden="true"></span>${esc(morceaux.join(" · "))}`;
-    } else {
-        etatScan.textContent = "Aucun scan pour l'instant";
-    }
-
-    dessinerCourbe(data.timeline);
-
-    const nouveaux = $("#liste-nouveaux");
-    nouveaux.innerHTML = data.new_devices.length ? data.new_devices.map((d) => `
-        <li class="ligne-liste">
-            ${pastille(d.is_online)}
-            <button class="ligne-liste-texte" type="button" data-fiche="${d.id}">
-                ${celluleNom(d)}
-                <span class="mono petit">${esc(d.ip_address || "—")} · ${esc(ilYaPhrase(d.first_seen))}</span>
-            </button>
-            ${estIdentifie(d) ? "" : `<button class="btn btn-petit" type="button" data-nommer="${d.id}">Nommer</button>`}
-        </li>`).join("") : `<li class="vide">Aucun nouvel appareil depuis 7 jours.</li>`;
-
-    $("#corps-enligne").innerHTML = data.online_devices.length ? data.online_devices.map((d) => `
-        <tr class="ligne" data-fiche="${d.id}" tabindex="0">
-            <td><span class="cellule-nom">${pastille(true)}${celluleNom(d)}</span></td>
-            <td class="mono">${esc(d.ip_address || "—")}</td>
-            <td class="mono discret">${esc(d.mac_address)}</td>
-            <td class="secondaire tronque">${esc(fabricant(d))}</td>
-            <td class="mono discret">${esc(ilYa(d.first_seen))}</td>
-        </tr>`).join("") : `<tr><td colspan="5" class="vide">Aucun appareil en ligne. Lancez un scan rapide.</td></tr>`;
-}
-
-function dateJM(iso) {
-    return `${iso.slice(8)}/${iso.slice(5, 7)}`;
-}
-
-// Le dernier point est la journée en cours : tracé en pointillé, et jamais pris comme
-// référence (son maximum n'est pas encore atteint). La comparaison se fait sur la
-// dernière journée complète.
-function dessinerCourbe(points) {
-    const conteneur = $("#courbe");
-    const valeurs = points.map((p) => p.hosts);
-    const connues = valeurs.filter((v) => v != null);
-    if (!connues.length) {
-        conteneur.innerHTML = `<p class="vide">Pas encore de scan rapide sur les 7 derniers jours.</p>`;
-        $("#courbe-ecart").textContent = "";
-        return;
-    }
-    // Largeur réelle du conteneur : les graduations gardent 11 px, même sur téléphone.
-    const L = Math.max(300, Math.round(conteneur.clientWidth || 760)), H = L < 500 ? 200 : 250;
-    const g = 40, d = L < 500 ? 24 : 16, h = 24, b = 30;
-    let min = Math.min(...connues), max = Math.max(...connues);
-    const pas = Math.max(1, Math.ceil((max - min + 2) / 4 / 5) * 5);
-    min = Math.max(0, Math.floor((min - 1) / pas) * pas);
-    max = min + pas * 4;
-    const x = (i) => g + (i * (L - g - d)) / (points.length - 1);
-    const y = (v) => h + ((max - v) * (H - h - b)) / (max - min);
-    const iJour = points.length - 1;
-
-    const grille = [0, 1, 2, 3, 4].map((k) => {
-        const v = min + k * pas;
-        return `<line x1="${g}" y1="${y(v)}" x2="${L - d}" y2="${y(v)}"/><text x="${g - 10}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
-    }).join("");
-
-    // Journées complètes : trait plein ; une journée sans scan coupe la courbe.
-    const segments = [];
-    let courant = [];
-    points.slice(0, iJour).forEach((p, i) => {
-        if (p.hosts == null) { if (courant.length) segments.push(courant); courant = []; }
-        else courant.push([x(i), y(p.hosts)]);
-    });
-    if (courant.length) segments.push(courant);
-    const traces = segments.map((seg) => {
-        const pts = seg.map(([a, c]) => `${a},${c}`).join(" ");
-        const aire = seg.length > 1 ? `<polygon class="courbe-aire" points="${pts} ${seg[seg.length - 1][0]},${H - b} ${seg[0][0]},${H - b}"/>` : "";
-        return `${aire}<polyline class="courbe-ligne" points="${pts}"/>`;
-    }).join("");
-
-    // Journée en cours : pointillé depuis la veille, point creux et libellé.
-    const jour = points[iJour];
-    let enCours = "";
-    if (jour.hosts != null) {
-        const veille = points[iJour - 1];
-        const depart = veille && veille.hosts != null ? `<line class="courbe-en-cours" x1="${x(iJour - 1)}" y1="${y(veille.hosts)}" x2="${x(iJour)}" y2="${y(jour.hosts)}"/>` : "";
-        enCours = `${depart}<circle class="courbe-point-en-cours" cx="${x(iJour)}" cy="${y(jour.hosts)}" r="4"/>`;
-    }
-
-    // Dernier point d'une journée complète, mis en avant.
-    const complets = points.slice(0, iJour).map((p, i) => ({ ...p, i })).filter((p) => p.hosts != null);
-    const premier = complets[0];
-    const dernier = complets[complets.length - 1];
-    const pointPlein = dernier ? `<circle class="courbe-point" cx="${x(dernier.i)}" cy="${y(dernier.hosts)}" r="4"/>` : "";
-
-    const etiquettes = points.map((p, i) => {
-        const [, mois, j] = p.date.split("-");
-        if (L < 500 && i % 2 && i !== iJour) return "";
-        return `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${i === 0 ? `${j}/${mois}` : j}</text>`;
-    }).join("");
-
-    const morceaux = [];
-    if (premier) morceaux.push(`${premier.hosts} le ${dateJM(premier.date)}`);
-    if (dernier && dernier !== premier) morceaux.push(`${dernier.hosts} le ${dateJM(dernier.date)}`);
-    if (jour.hosts != null) morceaux.push(`${jour.hosts} aujourd'hui, journée en cours`);
-    conteneur.innerHTML = `<svg class="courbe" viewBox="0 0 ${L} ${H}" role="img" aria-label="${esc("Maximum d'appareils en ligne par jour : " + morceaux.join(", "))}">
-        <g class="courbe-grille">${grille}</g>${traces}${enCours}${pointPlein}
-        <g class="courbe-axe">${etiquettes}</g></svg>
-        ${jour.hosts != null ? `<p class="courbe-legende"><svg aria-hidden="true" width="24" height="8"><line class="courbe-en-cours" x1="2" y1="4" x2="22" y2="4"/></svg>Aujourd'hui, en cours : ${jour.hosts} pour l'instant</p>` : ""}`;
-
-    if (premier && dernier && dernier !== premier) {
-        const ecart = dernier.hosts - premier.hosts;
-        $("#courbe-ecart").textContent =
-            `${ecart > 0 ? "+" : ecart < 0 ? "−" : "±"}${Math.abs(ecart)} du ${dateJM(premier.date)} au ${dateJM(dernier.date)}`;
-    } else {
-        $("#courbe-ecart").textContent = "";
-    }
-}
-
 // --- Appareils ------------------------------------------------------------
 
 function majSegments() {
     $$("[data-etat]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.etat === etat.filtreEtat)));
+}
+
+// Tri par colonne ; sans choix, l'ordre du serveur (en ligne d'abord, puis vus récemment).
+const CLES_TRI = {
+    nom: (d) => nomAffiche(d).toLowerCase(),
+    ip: (d) => (d.ip_address || "~").split(".").map((n) => n.padStart(3, "0")).join("."),
+    mac: (d) => d.mac_address || "",
+    fabricant: (d) => fabricant(d).toLowerCase(),
+    systeme: (d) => systemeCourt(d).toLowerCase(),
+    vu: (d) => -(dateUtc(d.last_seen) || 0),
+};
+
+function trierAppareils(liste) {
+    $$("[data-tri]").forEach((b) => b.parentElement.setAttribute("aria-sort",
+        etat.tri && etat.tri.cle === b.dataset.tri ? (etat.tri.sens > 0 ? "ascending" : "descending") : "none"));
+    if (!etat.tri) return;
+    const cle = CLES_TRI[etat.tri.cle];
+    liste.sort((a, b) => {
+        const x = cle(a), y = cle(b);
+        return etat.tri.sens * (typeof x === "number" ? x - y : x.localeCompare(y, "fr"));
+    });
 }
 
 let jetonAppareils = 0;
@@ -409,7 +285,6 @@ async function chargerAppareils() {
     if (etat.filtreEtat !== "all") params.set("status", etat.filtreEtat);
     if (etat.aIdentifier) params.set("a_identifier", "1");
     if (etat.recherche) params.set("q", etat.recherche);
-    if (etat.reseau) params.set("reseau", etat.reseau);
     const jeton = ++jetonAppareils;
     let liste;
     try {
@@ -418,6 +293,7 @@ async function chargerAppareils() {
         annoncer("Impossible de charger les appareils.", true);
         return;
     }
+    trierAppareils(liste);
     if (jeton !== jetonAppareils) return;  // une frappe plus récente a déjà relancé la requête
     const corps = $("#corps-appareils");
     corps.innerHTML = liste.length ? liste.map((d) => `
@@ -444,16 +320,7 @@ async function chargerAppareils() {
 }
 
 function majTitreAppareils() {
-    const st = $("#sous-titre-appareils");
-    st.dataset.cidr = $(".reseaux [data-vue=maison] .mono").textContent;
-    if (etat.reseau === "maison") {
-        $("#titre-appareils").textContent = "Maison";
-        st.textContent = st.dataset.cidr;
-        st.hidden = false;
-    } else {
-        $("#titre-appareils").textContent = etat.aIdentifier ? "À identifier" : "Appareils";
-        st.hidden = true;
-    }
+    $("#titre-appareils").textContent = etat.aIdentifier ? "À identifier" : "Appareils";
 }
 
 // --- Cluster k3s ----------------------------------------------------------
@@ -661,7 +528,11 @@ async function ouvrirFiche(id, { nommer = false } = {}) {
         annoncer("Impossible d'ouvrir la fiche.", true);
         return;
     }
+    await Carte.pret();
     etat.fiche = d;
+    $("#fiche-liaison").innerHTML = Carte.liaisonHtml(d.id);
+    $("#fiche-jour").innerHTML = Carte.jourHtml(d.id);
+    $("#fiche-jour").hidden = !$("#fiche-jour").innerHTML;
     $("#fiche-etat").innerHTML = `${pastille(d.is_online)}${esc(d.is_online ? `En ligne, vu ${ilYaPhrase(d.last_seen)}` : `Hors ligne, vu ${ilYaPhrase(d.last_seen)}`)}`;
     const nom = $("#fiche-nom");
     nom.value = d.custom_name || "";
@@ -703,7 +574,14 @@ async function ouvrirFiche(id, { nommer = false } = {}) {
     chargerAcces(d);
 
     $("#voile").hidden = false;
-    $("#fiche").hidden = false;
+    const f = $("#fiche"), origine = Carte.choisir(d.id), dejaOuverte = !f.hidden;
+    f.dataset.etat = d.statut === "bloque" ? "bloque" : !d.is_online ? "absent" : estIdentifie(d) ? "present" : "inconnu";
+    f.hidden = false;
+    if (!dejaOuverte) {
+        f.scrollTop = 0;
+        // La fenêtre naît de l'appareil touché sur la carte.
+        f.style.transformOrigin = origine ? `${origine[0] - f.offsetLeft}px ${origine[1] - f.offsetTop}px` : "100% 50%";
+    }
     document.body.classList.add("fiche-ouverte");
     if (nommer) { nom.focus(); nom.select(); } else { $("#fiche-fermer").focus(); }
 }
@@ -732,6 +610,7 @@ function fermerFiche() {
     $("#fiche").hidden = true;
     document.body.classList.remove("fiche-ouverte");
     etat.fiche = null;
+    Carte.choisir(null);
 }
 
 async function enregistrerFiche() {
@@ -794,6 +673,7 @@ async function archiverFantomes() {
 async function lancerScan(type, cible = null) {
     const boutons = $$("[data-scan], #fiche-scan");
     boutons.forEach((b) => { b.disabled = true; });
+    if (type === "quick") Carte.scanDemande(true);
     annoncer(type === "quick" ? "Scan rapide en cours…" : "Scan approfondi en cours, cela peut prendre quelques minutes…");
     try {
         const r = await api(`/api/scan/${type}`, { method: "POST", body: JSON.stringify(cible ? { target_ip: cible } : {}) });
@@ -805,6 +685,7 @@ async function lancerScan(type, cible = null) {
     } catch (e) {
         annoncer("Le scan a échoué ; le détail est dans le journal.", true);
     } finally {
+        if (type === "quick") Carte.scanDemande(false);
         boutons.forEach((b) => { b.disabled = false; });
     }
     if (cible && etat.fiche) ouvrirFiche(etat.fiche.id);
@@ -849,7 +730,7 @@ function rafraichir() {
     else if (etat.vue === "cluster") chargerCluster();
     else if (etat.vue === "alertes") chargerAlertes();
     else if (etat.vue === "journal") chargerJournal();
-    else chargerEnsemble();
+    else Carte.charger();
     chargerComptes();
 }
 
@@ -863,6 +744,13 @@ document.addEventListener("click", (ev) => {
     if (ev.target.closest("[data-archiver-fantomes]")) { archiverFantomes(); return; }
     const seg = ev.target.closest("[data-etat]");
     if (seg) { etat.filtreEtat = seg.dataset.etat; majSegments(); chargerAppareils(); return; }
+    const tri = ev.target.closest("[data-tri]");
+    if (tri) {
+        const cle = tri.dataset.tri;
+        etat.tri = etat.tri && etat.tri.cle === cle ? (etat.tri.sens > 0 ? { cle, sens: -1 } : null) : { cle, sens: 1 };
+        chargerAppareils();
+        return;
+    }
     const noeud = ev.target.closest("[data-noeud]");
     if (noeud) { etat.noeud = noeud.dataset.noeud; afficherPods(); return; }
     const surv = ev.target.closest("[data-surveiller]");
@@ -891,14 +779,6 @@ $("#filtre-a-identifier").addEventListener("change", (ev) => {
     etat.aIdentifier = ev.target.checked;
     majTitreAppareils();
     chargerAppareils();
-});
-// La recherche de la vue d'ensemble ouvre la liste complète, filtrée.
-$("[data-recherche-globale]").addEventListener("keydown", (ev) => {
-    if (ev.key !== "Enter") return;
-    etat.recherche = ev.target.value.trim();
-    etat.filtreEtat = "all";
-    $("#recherche-appareils").value = etat.recherche;
-    location.hash = "#/appareils";
 });
 $("#fiche-fermer").addEventListener("click", fermerFiche);
 $("#voile").addEventListener("click", fermerFiche);
@@ -932,5 +812,4 @@ $("#alertes-test").addEventListener("click", async () => {
 });
 $("#fiche-scan").addEventListener("click", () => { if (etat.fiche) lancerScan("deep", etat.fiche.ip_address); });
 
-window.addEventListener("hashchange", afficherVue);
-afficherVue();
+window.addEventListener("hashchange", afficherVue);  // premier affichage : fin de index.html, après carte.js

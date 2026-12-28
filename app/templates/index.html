@@ -1,12 +1,6 @@
 {%- macro icone(nom, taille=16) -%}
 <svg class="icone" aria-hidden="true" width="{{ taille }}" height="{{ taille }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-{%- if nom == 'oeil' -%}<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>
-{%- elif nom == 'ensemble' -%}<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>
-{%- elif nom == 'appareils' -%}<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>
-{%- elif nom == 'etiquette' -%}<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5"/>
-{%- elif nom == 'journal' -%}<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>
-{%- elif nom == 'recherche' -%}<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
-{%- elif nom == 'cloche' -%}<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>
+{%- if nom == 'recherche' -%}<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
 {%- elif nom == 'fermer' -%}<path d="M18 6 6 18"/><path d="m6 6 12 12"/>
 {%- endif -%}
 </svg>
@@ -15,95 +9,66 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#04070b">
     <title>Laneyes</title>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
     <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='carte.css') }}">
 </head>
-<body>
-<div class="cadre">
-    <aside class="barre">
-      <div class="barre-interieur">
-        <a class="marque" href="#/">{{ icone('oeil', 22) }}<span>Laneyes</span></a>
-        <nav class="nav" aria-label="Navigation">
-            <a href="#/" data-vue="ensemble">{{ icone('ensemble') }}<span class="nav-nom">Vue d'ensemble</span></a>
-            <a href="#/appareils" data-vue="appareils">{{ icone('appareils') }}<span class="nav-nom">Appareils</span><span class="nav-compte" id="compte-appareils"></span></a>
-            <a href="#/a-identifier" data-vue="a-identifier">{{ icone('etiquette') }}<span class="nav-nom">À identifier</span><span class="nav-compte" id="compte-a-identifier"></span></a>
-            <a href="#/journal" data-vue="journal">{{ icone('journal') }}<span class="nav-nom">Journal des scans</span></a>
-            <a href="#/alertes" data-vue="alertes">{{ icone('cloche') }}<span class="nav-nom">Alertes</span></a>
-        </nav>
-        <nav class="reseaux" aria-label="Réseaux">
-            <span class="reseaux-titre">Réseaux</span>
-            <a href="#/maison" data-vue="maison">
-                <span class="reseau-ligne"><span>Maison</span><span class="nav-compte" id="compte-maison"></span></span>
-                <span class="mono petit">{{ reseau }}</span>
-            </a>
-            <a href="#/cluster" data-vue="cluster">
-                <span class="reseau-ligne"><span>Cluster k3s</span><span class="nav-compte" id="compte-cluster"></span></span>
-                <span class="mono petit">{{ cidrs_cluster }}</span>
-            </a>
-        </nav>
-        <div class="encart">
-            <span class="petit">{% if cadence_rapide %}Scan rapide toutes les {{ cadence_rapide }} min{% else %}Scan rapide manuel{% endif %}</span>
-            <span id="session-etat"></span>
+<body class="application">
+<header class="bandeau-haut">
+    <a class="marque" href="#/">
+        <svg viewBox="0 0 40 40" aria-hidden="true"><path class="paupiere" d="M3 20C8 11 14 7 20 7s12 4 17 13c-5 9-11 13-17 13S8 29 3 20Z"/><circle class="anneau" cx="20" cy="20" r="7.5"/><circle class="pupille" cx="20" cy="20" r="3"/></svg>
+        <span>LANEYES</span>
+    </a>
+    <div id="resume" role="group" aria-label="Filtrer la carte"></div>
+    <nav class="nav" aria-label="Pages">
+        <a href="#/" data-vue="carte">Carte</a>
+        <a href="#/appareils" data-vue="appareils">Appareils <span class="nav-compte" id="compte-appareils"></span></a>
+        <a href="#/a-identifier" data-vue="a-identifier">À identifier <span class="nav-compte" id="compte-a-identifier"></span></a>
+        <a href="#/journal" data-vue="journal">Journal</a>
+        <a href="#/alertes" data-vue="alertes">Alertes</a>
+    </nav>
+    <button id="scan" type="button" data-scan="quick"><i aria-hidden="true"></i><span>Scanner</span></button>
+</header>
+
+<!-- Carte du réseau : l'écran d'accueil -->
+<main class="vue" id="vue-carte" hidden>
+    <h1 class="sr">Carte du réseau {{ reseau }}</h1>
+    <div id="scene">
+        <canvas id="toile" aria-hidden="true"></canvas>
+        <div id="noeuds"></div>
+        <button id="retour" type="button" hidden>‹ Réseau Maison</button>
+        <a id="vers-pods" class="lien" href="#/cluster">Liste des pods</a>
+        <p id="legende"></p>
+        <p id="carte-panne" role="status" hidden></p>
+    </div>
+    <div id="temps">
+        <button id="lecture" type="button" aria-label="Rejouer la période"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></button>
+        <div id="periodes" role="group" aria-label="Période">
+            <button type="button" data-periode="24h" aria-pressed="true">24 h</button>
+            <button type="button" data-periode="7j" aria-pressed="false">7 j</button>
         </div>
-      </div>
-    </aside>
+        <div id="frise">
+            <canvas id="histo" aria-hidden="true"></canvas>
+            <input id="curseur" type="range" min="0" max="95" value="95" aria-label="Instant affiché sur la carte">
+        </div>
+        <button id="direct" type="button" class="actif"><i aria-hidden="true"></i><span id="heure">Direct</span></button>
+    </div>
+</main>
 
-    <main class="contenu">
-        <!-- Vue d'ensemble -->
-        <section class="vue" id="vue-ensemble" hidden>
-            <header class="entete">
-                <div class="entete-titre">
-                    <h1>Vue d'ensemble</h1>
-                    <span class="etat-scan" id="etat-scan"></span>
-                </div>
-                <div class="actions">
-                    <label class="recherche">{{ icone('recherche') }}<input type="search" placeholder="Nom, IP ou MAC" aria-label="Rechercher un appareil" data-recherche-globale></label>
-                    <button class="btn btn-secondaire" type="button" data-scan="deep">Scan approfondi</button>
-                    <button class="btn btn-primaire" type="button" data-scan="quick">Scan rapide</button>
-                </div>
-            </header>
-
-            <div class="chiffres">
-                <div class="carte chiffre"><span class="chiffre-titre">En ligne</span><span class="chiffre-valeur" id="ch-enligne">–</span><span class="chiffre-pied" id="ch-enligne-pied"></span></div>
-                <div class="carte chiffre"><span class="chiffre-titre">Nouveaux cette semaine</span><span class="chiffre-valeur" id="ch-nouveaux">–</span><span class="chiffre-pied" id="ch-nouveaux-pied"></span></div>
-                <div class="carte chiffre"><span class="chiffre-titre">À identifier</span><span class="chiffre-valeur" id="ch-a-identifier">–</span><a class="chiffre-pied lien" href="#/a-identifier">Nommer les appareils</a></div>
-                <div class="carte chiffre"><span class="chiffre-titre">Fantômes</span><span class="chiffre-valeur" id="ch-fantomes">–</span><span class="chiffre-pied">hors ligne depuis plus de 7 j · <button class="lien" type="button" data-archiver-fantomes>Archiver</button></span></div>
-            </div>
-
-            <div class="rangee-cartes">
-                <div class="carte courbe-carte">
-                    <div class="carte-tete"><h2>Appareils en ligne, 7 derniers jours</h2><span class="discret" id="courbe-ecart"></span></div>
-                    <div id="courbe"></div>
-                </div>
-                <div class="carte nouveaux-carte">
-                    <div class="carte-tete"><h2>Nouveaux cette semaine</h2><a class="lien" href="#/appareils">Tout voir</a></div>
-                    <ul class="liste" id="liste-nouveaux"></ul>
-                </div>
-            </div>
-
-            <div class="carte">
-                <div class="carte-tete"><h2>En ligne maintenant</h2><a class="lien" href="#/appareils" id="lien-enligne">Tous les appareils en ligne</a></div>
-                <div class="defile">
-                    <table class="tableau">
-                        <thead><tr><th>Appareil</th><th>IP</th><th>MAC</th><th>Fabricant</th><th>Connu depuis</th></tr></thead>
-                        <tbody id="corps-enligne"></tbody>
-                    </table>
-                </div>
-            </div>
-        </section>
-
+<div class="cadre" id="cadre" hidden>
+    <div class="contenu">
         <!-- Appareils et À identifier -->
         <section class="vue" id="vue-appareils" hidden>
             <header class="entete">
                 <div class="entete-titre">
                     <h1 id="titre-appareils">Appareils</h1>
-                    <span class="mono secondaire" id="sous-titre-appareils" hidden></span>
                 </div>
                 <div class="actions">
-                    <button class="btn btn-primaire" type="button" data-scan="quick">Scan rapide</button>
+                    <button class="btn btn-secondaire" type="button" data-scan="deep">Scan approfondi</button>
                 </div>
             </header>
             <div class="filtres">
@@ -117,7 +82,11 @@
             </div>
             <div class="carte carte-tableau defile">
                 <table class="tableau tableau-appareils">
-                    <thead><tr><th>Appareil</th><th>IP</th><th>MAC</th><th>Fabricant</th><th>Système</th><th>Vu il y a</th><th><span class="sr">Actions</span></th></tr></thead>
+                    <thead><tr>
+                        {%- for cle, nom in [('nom', 'Appareil'), ('ip', 'IP'), ('mac', 'MAC'), ('fabricant', 'Fabricant'), ('systeme', 'Système'), ('vu', 'Vu il y a')] %}
+                        <th aria-sort="none"><button type="button" data-tri="{{ cle }}">{{ nom }}</button></th>
+                        {%- endfor %}
+                        <th><span class="sr">Actions</span></th></tr></thead>
                     <tbody id="corps-appareils"></tbody>
                 </table>
             </div>
@@ -220,7 +189,12 @@
                 </table>
             </div>
         </section>
-    </main>
+
+        <footer class="pied">
+            <span>{% if cadence_rapide %}Scan rapide toutes les {{ cadence_rapide }} min{% else %}Scan rapide manuel{% endif %} · <span class="mono">{{ reseau }}</span></span>
+            <span id="session-etat"></span>
+        </footer>
+    </div>
 </div>
 
 <!-- Fiche d'un appareil : panneau latéral -->
@@ -236,7 +210,11 @@
         </div>
         <button class="bouton-icone" type="button" id="fiche-fermer" aria-label="Fermer">{{ icone('fermer', 18) }}</button>
     </div>
-    <dl class="fiche-champs" id="fiche-champs"></dl>
+    <section class="fiche-bloc">
+        <h2>Liaison</h2>
+        <div id="fiche-liaison"></div>
+    </section>
+    <section class="fiche-bloc" id="fiche-jour"></section>
     <section class="fiche-bloc">
         <h2>Présence, 14 derniers jours</h2>
         <div class="frise" id="fiche-frise" role="img"></div>
@@ -261,6 +239,10 @@
         <span id="fiche-surveille-etat"></span></span></span>
     </label>
     <section class="fiche-bloc">
+        <h2>Identité</h2>
+        <dl class="fiche-champs" id="fiche-champs"></dl>
+    </section>
+    <section class="fiche-bloc">
         <h2>Ports ouverts</h2>
         <div id="fiche-ports"></div>
     </section>
@@ -283,6 +265,16 @@
     </div>
 </aside>
 
+<!-- Un nœud du cluster et ses pods -->
+<dialog class="dialogue dialogue-noeud" id="dialogue-noeud" aria-labelledby="noeud-nom">
+    <form method="dialog">
+        <div class="fiche-tete"><div><h2 id="noeud-nom"></h2><span class="mono petit" id="noeud-sous"></span></div>
+        <button class="bouton-icone" type="submit" aria-label="Fermer">{{ icone('fermer', 18) }}</button></div>
+        <div id="noeud-corps"></div>
+        <button class="btn btn-secondaire" type="button" id="noeud-fiche">Fiche de l'appareil</button>
+    </form>
+</dialog>
+
 <!-- Confirmation : archiver les fantômes -->
 <dialog class="dialogue" id="dialogue-fantomes" aria-labelledby="dialogue-titre">
     <form method="dialog">
@@ -298,5 +290,7 @@
 <div class="annonce" id="annonce" role="status" aria-live="polite" hidden></div>
 
 <script src="{{ url_for('static', filename='app.js') }}"></script>
+<script src="{{ url_for('static', filename='carte.js') }}"></script>
+<script>afficherVue();</script>
 </body>
 </html>

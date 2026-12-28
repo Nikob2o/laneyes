@@ -143,17 +143,17 @@ def test_journal_filtres(client, app):
 
 def test_page_en_francais_sans_violet_ni_emoji_ni_chartjs(client):
     page = client.get("/").get_data(as_text=True)
-    for texte in ("Vue d'ensemble", "Appareils", "À identifier", "Journal des scans", "Réseaux", "Cluster k3s",
+    for texte in ("Carte du réseau", "Appareils", "À identifier", "Journal des scans", "Liaison", "Cluster k3s",
                   "10.9.8.0/24", "Archiver les fantômes ?", "Présence, 14 derniers jours"):
         assert texte in page, texte
     for interdit in ("Quick Scan", "Dashboard", "Devices", "chart.js", "Chart("):
         assert interdit not in page, interdit
-    tout = page + "".join((STATIQUE / f).read_text() for f in ("app.js", "style.css", "logo.svg"))
+    tout = page + "".join((STATIQUE / f).read_text() for f in ("app.js", "carte.js", "style.css", "carte.css", "logo.svg"))
     assert "6c5ce7" not in tout.lower() and "7d6ff0" not in tout.lower()
     emojis = re.findall(r"[\U0001F300-\U0001FAFF☀-➿]|&#(?:9[0-9]{3}|1[0-9]{5});", tout)
     assert emojis == []
     # L'interface n'efface jamais un appareil : elle archive.
-    assert 'method: "DELETE"' not in (STATIQUE / "app.js").read_text()
+    assert "DELETE" not in (STATIQUE / "app.js").read_text() + (STATIQUE / "carte.js").read_text()
 
 
 def test_polices_hebergees_sans_appel_exterieur(client):

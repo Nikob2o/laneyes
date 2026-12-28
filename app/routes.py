@@ -308,12 +308,15 @@ def api_carte():
     suggestions = _suggestions()
     devices = Device.query.filter(_visible()).order_by(Device.id).all()
     dernier = ScanEvent.query.filter_by(scan_type="quick").order_by(ScanEvent.started_at.desc()).first()
+    maison = reseaux.maison()
     releve = liaisons.instantane()
     # La Livebox voit aussi des machines que Laneyes n'affiche pas (archivées) : on ne les envoie pas.
     macs = {(d.mac_address or "").upper() for d in devices}
     releve["liaisons"] = {m: v for m, v in releve["liaisons"].items() if m in macs}
     return jsonify({
         "maintenant": maintenant.isoformat(),
+        "passerelle": str(maison[0].network_address + 1) if maison else None,
+        "seuil_absences": current_app.config.get("ALERTE_ABSENCES", 3),
         "appareils": [{**_dict(d, suggestions), "blocage_refuse": statuts.protection(d)} for d in devices],
         "cluster": _vue_cluster(kube.instantane()),
         "livebox": releve,

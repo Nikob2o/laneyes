@@ -156,3 +156,21 @@ def test_scan_en_cours_signale_puis_efface_meme_en_echec(app, client, monkeypatc
         scanner.quick_scan("10.9.8.0/24")
     assert vus[0]["type"] == "quick"
     assert client.get("/api/carte").get_json()["scan"]["en_cours"] is None
+
+
+def test_carte_donne_la_passerelle_et_le_seuil(client, ajouter):
+    ajouter(MAC1, "10.9.8.1", nom="Box")
+    c = client.get("/api/carte").get_json()
+    assert c["passerelle"] == "10.9.8.1" and c["seuil_absences"] == 3
+    assert c["appareils"][0]["blocage_refuse"]
+
+
+def test_page_porte_tout_ce_que_les_scripts_cherchent(client):
+    """Un id retiré de la page casserait un script entier dès le chargement."""
+    import re
+    from pathlib import Path
+    statique = Path(__file__).resolve().parent.parent / "app" / "static"
+    ids = set(re.findall(r'id="([\w-]+)"', client.get("/").get_data(as_text=True)))
+    for f in ("app.js", "carte.js"):
+        cherches = set(re.findall(r"""(?:\$|\bS)\(["']#([\w-]+)["']\)""", (statique / f).read_text()))
+        assert cherches and cherches <= ids, (f, cherches - ids)
