@@ -272,15 +272,21 @@ function pousser(du, x, y) {
 }
 function caler() { const d = cible - stable; aller(d > .1 ? stable + 1 : d < -.1 ? stable - 1 : stable); }
 const scene = S("#scene"), ou = (e) => { const r = scene.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-let repos = 0;
+/* Un geste = un niveau. Un geste de molette dure tant que ses crans (ou l'élan du pavé tactile) se suivent
+   à moins de SILENCE ms ; une fois le niveau changé, le reste du geste et tout le trajet sont ignorés. */
+const SILENCE = 320;
+let dernierCran = -1e9, depense = false;
 scene.addEventListener("wheel", (e) => {
   if (e.target.closest("#volet") && !e.ctrlKey && volet.scrollHeight > volet.clientHeight + 2) return;
   e.preventDefault();
-  /* l'élan d'un pavé tactile continue après l'arrivée : on attend qu'il cesse avant le niveau suivant */
-  const now = performance.now(); if (now < repos) { repos = Math.min(now + 90, repos + 90); return; }
+  const now = performance.now();
+  if (now - dernierCran > SILENCE) depense = false;
+  dernierCran = now;
+  if (!depense && Math.abs(u - stable) > .05 && cible === stable) depense = true;   /* le trajet précédent n'est pas fini */
+  if (depense) return;
   pousser(-e.deltaY * (e.deltaMode ? 33 : 1) * (e.ctrlKey ? .012 : .0024), ...ou(e));
-  if (Math.abs(cible - stable) >= .999) { caler(); repos = now + 420; return; }
-  minuteur = setTimeout(caler, 170);
+  if (Math.abs(cible - stable) >= .999) { depense = true; caler(); return; }
+  minuteur = setTimeout(() => { depense = true; caler(); }, 170);
 }, { passive: false });
 let pince = null;
 const ecart = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
