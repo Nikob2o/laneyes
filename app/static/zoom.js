@@ -69,7 +69,7 @@ function centrer(parent) { const c = Object.assign(fiche(parent.a, "soi"), { nom
 /* `droit` : le premier tout en haut ; `ouvert` : part du tour laissée libre en bas, pour le texte */
 function disposer(parent, enfants, petit, droit = false, ouvert = 0) {
   /* à intervalles égaux sur une ellipse, en pixels d'écran au niveau du parent */
-  const { W, H, tel } = X, k = petit ? .74 : 1, A = (tel ? W / 2 - 47 : Math.min(W * .37, 600)) * k, B = (tel ? H * .5 - 74 : H * .5 - 84) * k, N = 360, n = enfants.length;
+  const { W, H, tel } = X, k = petit ? .74 : 1, A = (tel ? W / 2 - 47 : Math.min(W * .37, 600)) * k, B = (tel ? H * .5 - 40 : H * .5 - 84) * k, N = 360, n = enfants.length;
   const pt = (i) => { const a = -Math.PI / 2 + i / N * 2 * Math.PI; return [Math.cos(a) * A, Math.sin(a) * B]; }, long = [0];
   for (let i = 1; i <= N; i++) { const p = pt(i), q = pt(i - 1); long.push(long[i - 1] + Math.hypot(p[0] - q[0], p[1] - q[1])); }
   const part = (i) => ouvert ? ((n === 1 ? 0 : (i / (n - 1) - .5) * (1 - ouvert)) + 1) % 1 : (i + (n % 2 || droit ? 0 : .5)) / n;
@@ -86,7 +86,7 @@ function ouvrirContenu(n) {
   const espaces = {}, pod = (x) => ({ id: `p:${x.namespace}/${x.nom}`, type: "pod", nom: x.app || x.nom, pod: x, espace: x.namespace });
   X.D.cluster.pods.concat(X.D.cluster.pods_hote || []).filter((x) => x.noeud === a.k3s.nom).forEach((x) => (espaces[x.namespace] ||= []).push(x));
   /* une application d'un seul pod s'ouvre directement sur lui */
-  disposer(n, Object.keys(espaces).sort().map((e) => espaces[e].length === 1 ? pod(espaces[e][0]) : { id: `e:${a.k3s.nom}/${e}`, type: "app", nom: e, espace: e, pods: espaces[e] }));
+  disposer(n, Object.keys(espaces).sort().map((e) => espaces[e].length === 1 ? pod(espaces[e][0]) : { id: `e:${a.k3s.nom}/${e}`, type: "app", nom: e, espace: e, pods: espaces[e] }), false, false, X.tel ? .13 : X.H < 640 ? .12 : 0);
   n.pods = Object.values(espaces).flat();
   n.enfants.filter((e) => e.type === "app").forEach((e) => disposer(e, e.pods.map(pod), true));
 }
@@ -179,7 +179,7 @@ async function lire() {
 document.addEventListener("visibilitychange", () => { if (!document.hidden && cible) lire(); });
 
 /* ---------- la caméra ---------- */
-const ancre = (o) => { const { W, H, C, tel } = X; return o.type === "reseau" ? C : o.type === "pod" ? (tel ? [W / 2, 108] : [W * .34, H * .5]) : o.type === "fiche" ? (tel ? [W / 2, 62] : [Math.max(150, (W - 500) / 2), H * .5]) : [W / 2, H * (tel ? .5 : .52)]; };
+const ancre = (o) => { const { W, H, C, tel } = X; return o.type === "reseau" ? C : o.type === "pod" ? (tel ? [W / 2, 108] : [W * .34, H * .5]) : o.type === "fiche" ? (tel ? [W / 2, 62] : [Math.max(150, (W - 500) / 2), H * .5]) : [W / 2, tel ? H * .5 + 26 : H * .52]; };   /* iPhone : la frise masquée laisse de la place en bas */
 function camera() {
   const i = Math.min(Math.floor(u), chemin.length - 1), f = u - i, a = chemin[i], b = chemin[i + 1], pa = ancre(a);
   if (!b || f <= 0) { const k = a.k * PAS ** f; return { k, x: a.x, y: a.y, sx: pa[0], sy: pa[1] }; }
@@ -257,9 +257,8 @@ function coeurNoeud(o) {
   return (o.a.k3s.nom !== o.nom ? `<p>${esc(o.a.k3s.nom)}</p>` : "")
     + (lu ? `<p class="mesures"><span class="cpu">CPU <b>${Math.round(m.cpu)} %</b></span><span class="mem">Mémoire <b>${Math.round(m.memoire)} %</b></span></p>`
       : d?.etat === "muette" ? `<p class="manque">CPU et mémoire indisponibles :<br>Prometheus ne répond pas</p>` : d?.etat === "direct" ? `<p>CPU et mémoire non mesurés</p>` : `<p>lecture des mesures…</p>`)
-    + (m.temperature != null ? `<p>${Math.round(m.temperature)} °C</p>` : "")
-    + (l ? `<p>${esc(X.libPort(l.interface))}${debit != null ? ` · ${X.nb(debit)} Mb/s` : ""}</p>` : "")
-    + `<p>${pluriel(o.pods.length, "pod")}${m.demarre_s ? ` · allumé depuis ${duree(m.demarre_s)}` : ""}</p>` + (o.a.pseudo ? "" : boutonFiche);
+    + ((t) => t.length ? `<p>${t.join(" · ")}</p>` : "")([m.temperature != null && `${Math.round(m.temperature)} °C`, l && esc(X.libPort(l.interface)), debit != null && `${X.nb(debit)} Mb/s`].filter(Boolean))
+    + (X.tel && X.H < 400 ? "" : `<p>${pluriel(o.pods.length, "pod")}${m.demarre_s ? ` · allumé depuis ${duree(m.demarre_s)}` : ""}</p>`) + (o.a.pseudo ? "" : boutonFiche);
 }
 function coeurAppareil({ a }) {
   const l = a.liaison, d = l && X.debitPort(l.interface), n = memePort(a).length, c = X.D.presence.appareils[a.id] || "", sus = [...c].filter((x) => x !== "-").length, vus = [...c].filter((x) => x === "1").length;
@@ -422,14 +421,38 @@ scene.addEventListener("wheel", (e) => {
   if (Math.abs(cible - stable) >= .999) { depense = true; caler(); return; }
   minuteur = setTimeout(() => { depense = true; caler(); }, 170);
 }, { passive: false });
+/* Le pincement s'écoute sur toute la page : la fiche est une fenêtre posée par-dessus la carte, et un doigt
+   peut tomber sur le bandeau. Un seul doigt n'est jamais retenu : les panneaux défilent comme d'habitude. */
 let pince = null;
+const F = S("#fiche"), surCarte = () => !scene.closest("[hidden]") && !document.querySelector("dialog[open]");
+const ficheOuverte = () => !F.hidden && cible > 0;
 const ecart = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
-scene.addEventListener("touchstart", (e) => { if (e.touches.length !== 2) return; e.preventDefault(); clearTimeout(minuteur);
-  const [a, b] = [ou(e.touches[0]), ou(e.touches[1])]; pince = { d: ecart(e.touches), c: cible, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; }, { passive: false });
-scene.addEventListener("touchmove", (e) => { if (!pince || e.touches.length !== 2) return; e.preventDefault(); pousser(pince.c + Math.log2(ecart(e.touches) / pince.d) * .95 - cible, pince.x, pince.y); }, { passive: false });
-const lacher = (e) => { if (pince && e.touches.length < 2) { caler(); setTimeout(() => { pince = null; }, 120); } };
-scene.addEventListener("touchend", lacher); scene.addEventListener("touchcancel", lacher);
-["gesturestart", "gesturechange"].forEach((n) => document.addEventListener(n, (e) => { if (scene.contains(e.target)) e.preventDefault(); }, { passive: false }));
+const retenir = (e) => { if (e.cancelable) e.preventDefault(); };   /* Safari ne laisse plus rien annuler une fois le défilement commencé */
+document.addEventListener("touchstart", (e) => {
+  if (e.touches.length !== 2 || !surCarte() || (!F.hidden && !ficheOuverte())) return;
+  retenir(e); clearTimeout(minuteur);
+  const [a, b] = [ou(e.touches[0]), ou(e.touches[1])]; pince = { d: ecart(e.touches), c: cible, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, fiche: ficheOuverte(), r: 1 };
+}, { passive: false });
+document.addEventListener("touchmove", (e) => {
+  if (!pince || e.touches.length !== 2) return;
+  retenir(e); pince.r = ecart(e.touches) / pince.d;
+  if (pince.fiche) { const r = Math.max(.7, Math.min(1, pince.r)); F.style.transform = `scale(${r})`; F.style.opacity = String(1 - (1 - r) * 1.6); return; }
+  pousser(pince.c + Math.log2(pince.r) * .95 - cible, pince.x, pince.y);
+}, { passive: false });
+const lacher = (e) => {
+  if (!pince || e.touches.length >= 2) return;
+  if (pince.fiche) { F.style.transform = F.style.opacity = ""; if (pince.r < .87 && !F.hidden) fermerFiche(); } else caler();
+  setTimeout(() => { pince = null; }, 120);
+};
+document.addEventListener("touchend", lacher); document.addEventListener("touchcancel", lacher);
+["gesturestart", "gesturechange"].forEach((n) => document.addEventListener(n, (e) => { if (surCarte() && (F.hidden || ficheOuverte())) e.preventDefault(); }, { passive: false }));
+/* Molette fiche ouverte : sur la fiche elle défile ; à côté d'elle, ou en pinçant un pavé tactile, on recule. */
+document.addEventListener("wheel", (e) => {
+  if (!ficheOuverte() || !surCarte() || !(e.ctrlKey || e.target.closest("#voile"))) return;
+  e.preventDefault();
+  const now = performance.now(); if (now - dernierCran > SILENCE) depense = false; dernierCran = now;
+  if (!depense && e.deltaY > 0) { depense = true; fermerFiche(); }
+}, { passive: false });
 fil.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; const c = e.detail === 0; if (b.classList.contains("reculer")) remonter(c); else aller(+b.dataset.niveau, c); };
 coeur.onclick = (e) => {
   if (!e.target.closest(".vers-fiche")) return;
