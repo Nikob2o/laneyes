@@ -24,7 +24,7 @@ from app.models import Reglage
 logger = logging.getLogger(__name__)
 
 DUREE_CACHE = 30          # la box moyenne ses débits sur 30 s : relire plus vite n'apprend rien
-DUREE_MAX_PERIME = 300    # au-delà, un débit « en direct » serait faux : on dit « muette »
+DUREE_MAX_PERIME = 300    # au-delà, un débit « en direct » serait faux : on relit avant de montrer
 DUREE_CORRESPONDANCE = 3600
 
 _MAC = re.compile(r"^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$")
@@ -156,8 +156,12 @@ def instantane() -> dict:
         maintenant = time.monotonic()
         age = maintenant - _cache["quand"]
         if age >= DUREE_CACHE and not _cache["en_cours"] and maintenant - _cache["essai"] >= DUREE_CACHE:
+            # Personne n'a ouvert la page depuis longtemps : une vieille erreur ne dit plus rien.
+            if maintenant - _cache["essai"] >= DUREE_MAX_PERIME:
+                _cache["erreur"] = None
             _cache.update(en_cours=True, essai=maintenant)
             threading.Thread(target=_relire, args=(app, _cache["generation"]), daemon=True).start()
         if _cache["valeur"] is not None and age < DUREE_MAX_PERIME:
             return {**_cache["valeur"], "etat": "direct", "age": int(age)}
-        return {**VIDE, "etat": "muette" if _cache["erreur"] or _cache["valeur"] else "chargement", "age": None}
+        # « muette » seulement si une relecture récente a échoué ; un relevé trop vieux se recharge.
+        return {**VIDE, "etat": "muette" if _cache["erreur"] else "chargement", "age": None}

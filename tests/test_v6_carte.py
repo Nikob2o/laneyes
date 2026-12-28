@@ -228,3 +228,24 @@ def test_les_releves_sont_lus_par_index(app):
         plan = db.session.execute(text("EXPLAIN QUERY PLAN SELECT device_id, scan_time FROM scan_records "
                                        "WHERE scan_time >= '2026-01-01' AND scan_time <= '2026-01-02'")).fetchall()
     assert "ix_scan_records_temps" in str(plan)
+
+
+def test_premiere_ouverture_apres_une_pause_n_annonce_pas_de_panne(app, box):
+    """Sans visite depuis plus de 5 min, le relevé se recharge : Home Assistant n'est pas en panne."""
+    from app import liaisons
+    _attendre(app, "direct")
+    for erreur in (None, "TimeoutError"):   # même si la toute dernière lecture d'alors avait échoué
+        liaisons._cache.update(quand=liaisons._cache["quand"] - 3600, essai=liaisons._cache["essai"] - 3600, erreur=erreur)
+        with app.app_context():
+            assert liaisons.instantane()["etat"] == "chargement"
+        assert _attendre(app, "direct")["liaisons"]
+
+
+def test_vraie_panne_a_la_premiere_ouverture_finit_par_etre_dite(app, box):
+    from app import liaisons
+    _attendre(app, "direct")
+    liaisons._cache.update(quand=liaisons._cache["quand"] - 3600, essai=liaisons._cache["essai"] - 3600)
+    box["etats"] = None
+    with app.app_context():
+        assert liaisons.instantane()["etat"] == "chargement"
+    _attendre(app, "muette")

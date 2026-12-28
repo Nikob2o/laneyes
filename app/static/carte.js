@@ -441,7 +441,7 @@ function liaisonHtml(id) {
   const L = D.livebox, l = a.liaison;
   if (a.box) return L.internet.rx != null && L.internet.tx != null
     ? `<p class="gros">Sortie Internet${L.internet.lien === false ? " · lien coupé" : ""}</p><p class="mono">↓ ${nb(L.internet.rx)} Mb/s · ↑ ${nb(L.internet.tx)} Mb/s</p>` : `<p class="gros">Sortie Internet</p><p class="petit">Débit inconnu pour l'instant.</p>`;
-  if (!l) return `<p class="gros">Sur le réseau Maison</p><p class="petit">${L.etat === "direct" ? "La Livebox ne dit pas par où il est relié." : "Liaison inconnue : Home Assistant n'a pas répondu."}</p>`;
+  if (!l) return `<p class="gros">Sur le réseau Maison</p><p class="petit">${L.etat === "direct" ? "La Livebox ne dit pas par où il est relié." : L.etat === "chargement" ? "Lecture de la liaison…" : "Liaison inconnue : Home Assistant n'a pas répondu."}</p>`;
   if (l.interface.startsWith("vap")) {
     const n = { excellent: 4, very_good: 4, good: 3, bon: 3, fair: 2, weak: 1, very_weak: 1 }[l.signal] || 0;
     const mot = { excellent: "excellent", very_good: "très bon", good: "bon", fair: "moyen", weak: "faible", very_weak: "très faible" }[l.signal] || l.signal;
