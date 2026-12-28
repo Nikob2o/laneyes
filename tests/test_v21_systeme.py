@@ -123,7 +123,7 @@ def test_migration_efface_les_systemes_peu_fiables_une_seule_fois(tmp_path, monk
     assert apres == "Apple iOS 17 (95%)"
 
 
-def test_l_ipv4_d_un_noeud_passe_devant_son_fe80(monkeypatch):
+def test_l_ipv4_d_un_noeud_passe_devant_son_fe80(app, monkeypatch):
     from app import scanner
 
     class NmapVide:
@@ -138,7 +138,9 @@ def test_l_ipv4_d_un_noeud_passe_devant_son_fe80(monkeypatch):
                "10.9.8.1 dev eth0 lladdr 7c:16:89:00:00:01 REACHABLE\n")
     monkeypatch.setattr(scanner.subprocess, "check_output", lambda *a, **k: voisins)
     monkeypatch.setattr(scanner, "_get_local_info", lambda: {"ip": "10.9.8.50", "mac": "E4:5F:01:22:62:3C"})
-    hotes = {h["mac"]: h["ip"] for h in scanner._discover_hosts("10.9.8.0/24")}
+    monkeypatch.setattr(scanner, "_sonder", lambda voisins: {v["ip"] for v in voisins})  # ils répondent
+    with app.app_context():
+        hotes = {h["mac"]: h["ip"] for h in scanner._discover_hosts("10.9.8.0/24")}
     assert hotes["E4:5F:01:22:62:3C"] == "10.9.8.50"           # rattachée au nœud
     assert hotes["AA:BB:CC:DD:EE:FF"] == "fe80::1"             # sans IPv4 : gardée en IPv6
     assert hotes["7C:16:89:00:00:01"] == "10.9.8.1"

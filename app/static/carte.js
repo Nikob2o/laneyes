@@ -455,7 +455,8 @@ function jourHtml(id) {
   const l = D?.presence.appareils[id];
   if (!l) return "";
   const sus = [...l].filter((c) => c !== "-").length, vus = [...l].filter((c) => c === "1").length, d = periode === "7j" ? "7 j" : "24 h";
-  return `<h2>Présence, ${periode === "7j" ? "7 jours" : "24 heures"}<span>${sus ? Math.round(vus / sus * 100) + " %" : "aucun scan"}</span></h2>${bandeau(l)}<div class="frise-axe mono"><span>−${d}</span><span>maintenant</span></div>`;
+  return `<h2>Présence, ${periode === "7j" ? "7 jours" : "24 heures"}<span>${sus ? Math.round(vus / sus * 100) + " %" : "aucun scan"}</span></h2>${bandeau(l)}<div class="frise-axe mono"><span>−${d}</span><span>maintenant</span></div>`
+    + (dansLaFenetre(D.fiable_depuis, periode === "7j" ? 7 : 1) ? `<p class="petit">Vérifiée depuis le ${dateHeure(D.fiable_depuis)} ; avant, un appareil parti pouvait rester affiché présent.</p>` : "");
 }
 let choisi = null;
 function choisir(id) {

@@ -301,6 +301,7 @@ def api_carte():
     """Tout l'écran d'accueil en une requête : appareils, cluster, liaisons, débits, présence.
     Home Assistant n'y est jamais attendu ; l'API Kubernetes ne l'est que sans relevé récent
     (premier appel après un démarrage)."""
+    from app import presence_fiable_depuis
     periode = request.args.get("periode", "24h")
     if periode not in carte.PERIODES:
         return jsonify({"error": "période inconnue"}), 400
@@ -321,6 +322,7 @@ def api_carte():
         "appareils": [{**_dict(d, suggestions), "blocage_refuse": statuts.protection(d)} for d in devices],
         "cluster": _vue_cluster(kube.instantane()),
         "livebox": releve,
+        "fiable_depuis": presence_fiable_depuis(),
         "presence": carte.presence({d.id for d in devices}, periode, maintenant),
         "scan": {"en_cours": scanner.scan_en_cours(), "dernier": dernier.to_dict() if dernier else None,
                  "cadence_minutes": current_app.config.get("AUTO_SCAN_MINUTES", 0)},
@@ -549,7 +551,8 @@ def api_journal():
     devices = Device.query.filter(_visible()).all()
     noms = {d.id: alertes.nom_et_source(d, suggestions)[0] for d in devices}
     seuil = current_app.config.get("ALERTE_ABSENCES", 3)
-    return jsonify({"jours": journal.JOURS, "seuil_absences": seuil,
+    from app import presence_fiable_depuis
+    return jsonify({"jours": journal.JOURS, "seuil_absences": seuil, "fiable_depuis": presence_fiable_depuis(),
                     "cadence_minutes": current_app.config.get("AUTO_SCAN_MINUTES", 0),
                     "evenements": journal.evenements(devices, noms, seuil, _maintenant())})
 

@@ -815,11 +815,15 @@ function afficherEvenements() {
         + (liste.length > montres.length ? `<button class="btn btn-secondaire" type="button" id="journal-plus">Voir les ${liste.length - montres.length} plus anciens</button>` : "");
 }
 
+// La remarque disparaît seule quand tout ce qui est montré est vérifié.
+const dansLaFenetre = (iso, jours) => Boolean(iso) && Date.now() - dateUtc(iso).getTime() < jours * 86400000;
+
 async function chargerJournal() {
     try {
         const [j, tableau] = await Promise.all([api("/api/journal"), api("/api/dashboard")]);
         evenementsJournal = j.evenements;
-        $("#journal-regle").textContent = `Un appareil est dit parti après ${j.seuil_absences} scans rapides sans réponse${j.cadence_minutes ? `, soit environ ${j.seuil_absences * j.cadence_minutes} min` : ""}.`;
+        $("#journal-regle").textContent = `Un appareil est dit parti après ${j.seuil_absences} scans rapides sans réponse${j.cadence_minutes ? `, soit environ ${j.seuil_absences * j.cadence_minutes} min` : ""}.`
+            + (dansLaFenetre(j.fiable_depuis, j.jours) ? ` Présences vérifiées depuis le ${dateHeure(j.fiable_depuis)} : avant, un appareil parti pouvait rester affiché présent.` : "");
         afficherEvenements();
         dessinerCourbe(tableau.timeline);
         $("#liste-nouveaux").innerHTML = tableau.new_devices.map((d) => `

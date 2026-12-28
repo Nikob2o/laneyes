@@ -1,10 +1,12 @@
 import json
 import logging
 import os
+import re
 import socket
 import subprocess
 import sys
 import threading
+import time
 import traceback
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -116,6 +118,76 @@ def _get_local_info() -> dict | None:
     return None
 
 
+_CONFIRME = re.compile(r"\bused \d+/(\d+)/\d+")
+SONDES_A_LA_FOIS = 16
+ATTENTE_NOYAU = 9  # s : le noyau attend 5 s (DELAY), puis sonde 3 fois avant de dire FAILED
+
+
+def _lire_voisins() -> list[dict]:
+    """Table des voisins du noyau : [{ip, dev, mac, etat, confirme}]. `confirme` : secondes depuis la
+    dernière preuve que ce voisin répond (None si inconnu)."""
+    voisins = []
+    for ligne in subprocess.check_output(["ip", "-s", "neigh"], text=True, timeout=5).splitlines():
+        p = ligne.split()
+        if "lladdr" not in p[:-1] or p[-1] in ("FAILED", "INCOMPLETE"):
+            continue
+        age = _CONFIRME.search(ligne)
+        voisins.append({"ip": p[0], "dev": p[p.index("dev") + 1] if "dev" in p[:-1] else None,
+                        "mac": p[p.index("lladdr") + 1].upper(), "etat": p[-1],
+                        "confirme": int(age.group(1)) if age else None})
+    return voisins
+
+
+def _sonder(voisins: list[dict]) -> set[str]:
+    """IP des voisins qui répondent, au ping ou, s'ils l'ignorent, à l'ARP que le ping provoque."""
+    repondent = set()
+    for k in range(0, len(voisins), SONDES_A_LA_FOIS):
+        lot, debut = voisins[k:k + SONDES_A_LA_FOIS], time.monotonic()
+        pings = []
+        for v in lot:
+            cible = f"{v['ip']}%{v['dev']}" if v["ip"].startswith("fe80") and v["dev"] else v["ip"]
+            pings.append((v["ip"], subprocess.Popen(["ping", "-n", "-q", "-c", "3", "-W", "2", cible],
+                                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)))
+        for ip, ping in pings:
+            try:
+                if ping.wait(timeout=15) == 0:
+                    repondent.add(ip)
+            except subprocess.TimeoutExpired:
+                ping.kill()
+                ping.wait()
+        muets = {v["ip"] for v in lot} - repondent
+        if muets:
+            time.sleep(max(0.0, ATTENTE_NOYAU - (time.monotonic() - debut)))
+            ecoule = time.monotonic() - debut
+            repondent |= {v["ip"] for v in _lire_voisins()
+                          if v["ip"] in muets and v["confirme"] is not None and v["confirme"] <= ecoule}
+    return repondent
+
+
+def _voisins_presents(voisins: list[dict]) -> list[dict]:
+    """Les voisins vraiment là. Confirmé depuis le dernier scan : présent, même endormi maintenant
+    (iPhone en veille). Sinon il doit répondre. DELAY et PROBE ne prouvent rien : ce sont de vieilles
+    entrées qu'on vient de réutiliser."""
+    recent = 60 * (current_app.config.get("AUTO_SCAN_MINUTES") or 15)
+    surs, douteux = [], []
+    for v in voisins:
+        # Pods et tunnels : écartés plus loin par leur réseau, inutile de les sonder.
+        sur = classer(v["ip"]) == "cluster" or v["etat"] == "REACHABLE" \
+            or (v["confirme"] is not None and v["confirme"] <= recent)
+        (surs if sur else douteux).append(v)
+    # Une MAC déjà sûre par une autre adresse (IPv4 ou IPv6) n'a pas besoin de sonde.
+    deja = {v["mac"] for v in surs}
+    douteux = [v for v in douteux if v["mac"] not in deja]
+    if douteux:
+        try:
+            repondent = _sonder(douteux)
+        except OSError as e:  # ping introuvable ou refusé : ne pas déclarer tout le monde absent
+            logging.getLogger(__name__).warning("Sonde impossible, voisins gardés tels quels : %s", e)
+            return surs + douteux
+        surs += [v for v in douteux if v["ip"] in repondent]
+    return surs
+
+
 def _discover_hosts(network_cidr: str) -> list[dict]:
     """
     Multi-method host discovery to maximize detection:
@@ -141,26 +213,15 @@ def _discover_hosts(network_cidr: str) -> list[dict]:
     except Exception:
         pass
 
-    # Method 2: Parse ARP table (catches anything from recent traffic)
+    # Method 2: neighbour table, for devices nmap missed. An entry alone proves nothing: Linux keeps
+    # the ones of departed devices for weeks. Only confirmed or answering neighbours count.
     try:
-        output = subprocess.check_output(["ip", "neigh"], text=True, timeout=5)
-        for line in output.strip().splitlines():
-            parts = line.split()
-            # Format: IP dev IFACE lladdr MAC STATE
-            if "lladdr" in parts:
-                ip = parts[0]
-                mac_idx = parts.index("lladdr") + 1
-                if mac_idx < len(parts):
-                    mac = parts[mac_idx].upper()
-                    state = parts[-1]
-                    if state == "FAILED" or mac in seen:
-                        continue
-                    if ":" in ip:
-                        ipv6.setdefault(mac, {"ip": ip, "mac": mac})
-                    else:
-                        seen[mac] = {"ip": ip, "mac": mac}
-    except Exception:
-        pass
+        voisins = [v for v in _lire_voisins() if v["mac"] not in seen]
+        for v in _voisins_presents(voisins):
+            table = ipv6 if ":" in v["ip"] else seen
+            table.setdefault(v["mac"], {"ip": v["ip"], "mac": v["mac"]})
+    except Exception as e:
+        logging.getLogger(__name__).warning("Table des voisins illisible : %s", e)
 
     # Method 3: Add the local machine itself
     local = _get_local_info()

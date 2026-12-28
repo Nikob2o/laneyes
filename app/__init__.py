@@ -45,6 +45,22 @@ def create_app():
     return app
 
 
+# Avant cette date, un appareil parti pouvait rester « présent » (vieilles entrées de voisinage).
+MIGRATION_PRESENCE = "presence-sondee-2026-12"
+
+
+def presence_fiable_depuis() -> str | None:
+    """Date ISO (UTC) à partir de laquelle la présence enregistrée est vérifiée. None : base neuve."""
+    from sqlalchemy import text
+    from app.models import ScanRecord
+
+    r = db.session.execute(text("SELECT faite_le FROM migrations WHERE nom = :n"), {"n": MIGRATION_PRESENCE}).first()
+    premier = db.session.query(db.func.min(ScanRecord.scan_time)).scalar()
+    if not r or premier is None or premier.isoformat(" ") >= str(r[0]):
+        return None
+    return str(r[0]).replace(" ", "T")
+
+
 def _migrer():
     """Ajoute les colonnes apparues après la création de la base (create_all ne modifie pas
     une table existante). Idempotent : ne fait rien si la colonne est déjà là."""
@@ -76,6 +92,7 @@ def _migrer():
     _migration_unique("os-nmap-peu-fiable-2026-11", _retirer_os_peu_fiable)
     _migration_unique("noms-mdns-nettoyes-2026-11", _nettoyer_noms_mdns)
     _migration_unique("statuts-v4-2026-11", _statuts_initiaux)
+    _migration_unique(MIGRATION_PRESENCE, lambda con: 0)  # ne change rien : retient la date
 
 
 def _migration_unique(nom, fonction):
