@@ -479,3 +479,30 @@ def test_interrupteur_du_mode_strict_est_une_ecriture(app, client, mot_de_passe)
     r = client.post("/api/alertes/mode-strict", json={"actif": True}, base_url=BASE, headers=ORIGINE,
                     environ_base={"REMOTE_ADDR": "192.168.42.51"})
     assert r.status_code == 401
+
+
+def test_interrupteur_indisponible_n_est_jamais_dit_deja_en_place(app, ajouter, fausse_ha, client):
+    """« unavailable » n'est ni ouvert ni coupé : le blocage reste en suspens, puis s'applique au retour."""
+    from app import statuts
+    fausse_ha.ajouter("AA:BB:CC:00:00:01", "switch.x_acces_internet", "unavailable")
+    i = _appareil(app, ajouter)
+    r = client.post(f"/api/devices/{i}/statut", json={"statut": "bloque"})
+    assert r.get_json()["geste"]["resultat"] == "indisponible"
+    assert not [a for a in fausse_ha.appels if a[0] == "POST"]
+    assert client.get(f"/api/devices/{i}/acces").get_json()["reel"]["ecart"] is False
+    with app.app_context():
+        assert statuts.reappliquer() == 0                              # toujours indisponible : rien de consigné
+    fausse_ha.etats["switch.x_acces_internet"] = "on"                  # l'appareil revient
+    with app.app_context():
+        assert statuts.reappliquer() == 1
+        assert statuts.reappliquer() == 0
+    assert fausse_ha.etats["switch.x_acces_internet"] == "off"
+    gestes = client.get(f"/api/devices/{i}/acces").get_json()["gestes"]
+    assert [(g["origine"], g["resultat"]) for g in gestes] == [("auto", "ok"), ("fiche", "indisponible")]
+
+
+def test_accepter_un_interrupteur_indisponible_reste_non_confirme(app, ajouter, fausse_ha, client):
+    fausse_ha.ajouter("AA:BB:CC:00:00:01", "switch.x_acces_internet", "unavailable")
+    i = _appareil(app, ajouter)
+    assert client.post(f"/api/devices/{i}/statut", json={"statut": "accepte"}).get_json()["geste"]["resultat"] \
+        == "indisponible"

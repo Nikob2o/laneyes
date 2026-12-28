@@ -467,6 +467,7 @@ async function basculerSurveillance(ev) {
 
 const RESULTATS = { ok: "appliqué", sans_ha: "voulu, Home Assistant non configuré",
                     entite_absente: "voulu, pas encore d'interrupteur Livebox", echec: "échec",
+                    indisponible: "voulu, pas confirmé : interrupteur Livebox indisponible",
                     rien_a_faire: "déjà en place" };
 const ORIGINES = { fiche: "depuis la fiche", ntfy: "depuis la notification", auto: "automatique",
                    strict: "auto (mode strict)", migration: "migration" };
@@ -493,8 +494,10 @@ async function chargerAcces(d) {
         ? "Blocage enregistré, pas encore appliqué : la Livebox n'a pas d'interrupteur pour cet appareil. Il sera coupé dès qu'elle en présentera un."
         : refus ? "La Livebox n'a pas d'interrupteur pour cet appareil." : "La Livebox n'a pas encore d'interrupteur pour cet appareil : un blocage serait enregistré, mais sans effet tant qu'elle n'en présente pas.";
     else if (r.raison) texte = r.raison + ".";
-    else texte = r.etat === "off" ? "Livebox : accès Internet coupé." : r.etat === "on" ? "Livebox : accès Internet ouvert." : `Livebox : ${r.etat}.`;
-    reel.innerHTML = `<span class="point ${r.ecart ? "point-echec" : !r.etat ? "point-attente" : r.etat === "off" ? "point-horsligne" : "point-enligne"}" aria-hidden="true"></span><span>${esc(texte)}` +
+    else texte = r.etat === "off" ? "Livebox : accès Internet coupé." : r.etat === "on" ? "Livebox : accès Internet ouvert." : d.statut === "bloque"
+        ? "Blocage non confirmé : la Livebox ne dit pas si l'accès est coupé. C'est courant quand elle ne voit plus l'appareil."
+        : "La Livebox ne dit pas si l'accès est ouvert ou coupé. C'est courant quand elle ne voit plus l'appareil.";
+    reel.innerHTML = `<span class="point ${r.ecart ? "point-echec" : !["on", "off"].includes(r.etat) ? "point-attente" : r.etat === "off" ? "point-horsligne" : "point-enligne"}" aria-hidden="true"></span><span>${esc(texte)}` +
         (r.ecart ? `<br><span class="ecart">Écart : voulu « ${esc(STATUTS[a.statut])} », Home Assistant dit l'inverse.</span>` : "") + "</span>";
     $("#fiche-gestes").innerHTML = a.gestes.length ? `<ul class="historique">${a.gestes.map((g) => `
         <li>

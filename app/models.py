@@ -146,7 +146,7 @@ class Geste(db.Model):
     statut = db.Column(db.String(10), nullable=False)       # attente, accepte, bloque
     origine = db.Column(db.String(10), nullable=False)      # fiche, ntfy, auto, strict, migration
     client = db.Column(db.String(64))                       # adresse du client (X-Forwarded-For sinon TCP)
-    resultat = db.Column(db.String(20), nullable=False)     # ok, sans_ha, entite_absente, echec, rien_a_faire
+    resultat = db.Column(db.String(20), nullable=False)     # ok, sans_ha, entite_absente, indisponible, echec, rien_a_faire
     etat_ha = db.Column(db.String(20))                      # on, off, unavailable… relu après le geste
     detail = db.Column(db.String(255))
     quand = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), index=True)

@@ -74,10 +74,14 @@ def appliquer(device: Device, statut: str, origine: str, client: str | None = No
                           "(appareil pas encore vu actif, filaire sans lan_tracking, ou MAC aléatoire)")
             else:
                 etat_ha = ha.etat(entite)
-                acces_voulu = statut != "bloque"
-                if (etat_ha == "on") != acces_voulu:
-                    etat_ha = ha.basculer(entite, acces_voulu)
-                    resultat = "ok" if (etat_ha == "on") == acces_voulu else "echec"
+                voulu = "off" if statut == "bloque" else "on"
+                if etat_ha not in ("on", "off"):
+                    # « unavailable » : la Livebox ne voit plus l'appareil. Ni ouvert ni coupé : on ne sait
+                    # pas, donc jamais « déjà en place ». `reappliquer` reprendra au retour de l'interrupteur.
+                    resultat, detail = "indisponible", f"Interrupteur indisponible dans Home Assistant ({etat_ha})"
+                elif etat_ha != voulu:
+                    etat_ha = ha.basculer(entite, voulu == "on")
+                    resultat = "ok" if etat_ha == voulu else "echec"
                     if resultat == "echec":
                         detail = f"État relu dans Home Assistant : {etat_ha}"
                 detail = detail or entite
@@ -106,7 +110,15 @@ def reappliquer() -> int:
         if (d.mac_address or "").upper() not in table:
             continue
         dernier = Geste.query.filter_by(device_id=d.id).order_by(Geste.quand.desc(), Geste.id.desc()).first()
-        if dernier is not None and dernier.statut == "bloque" and dernier.resultat in ("entite_absente", "sans_ha"):
+        if dernier is None or dernier.statut != "bloque":
+            continue
+        if dernier.resultat == "indisponible":
+            try:  # tant que l'interrupteur n'est pas revenu, ne rien consigner à chaque scan
+                if ha.etat(table[d.mac_address.upper()]) not in ("on", "off"):
+                    continue
+            except ha.HAIndisponible:
+                continue
+        if dernier.resultat in ("entite_absente", "sans_ha", "indisponible"):
             appliquer(d, "bloque", "auto")
             n += 1
     return n
