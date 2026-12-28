@@ -27,7 +27,10 @@ DUREE_REGISTRE = 3600       # relu toutes les heures
 DELAI_SI_ABSENT = 300       # et au plus toutes les 5 min quand une MAC est introuvable
 
 _verrou = threading.Lock()
-_registre = {"quand": 0.0, "table": {}, "dernier_essai": 0.0}
+# « Jamais » et non 0 : time.monotonic() part du démarrage de la machine. À 0, une table vide
+# passait pour fraîche pendant la première heure d'un nœud redémarré (blocages non appliqués).
+_JAMAIS = float("-inf")
+_registre = {"quand": _JAMAIS, "table": {}, "dernier_essai": _JAMAIS}
 
 
 class HAIndisponible(Exception):
@@ -110,7 +113,7 @@ def entites(forcer=False) -> dict:
 
 def vider_cache():
     with _verrou:
-        _registre.update(quand=0.0, table={}, dernier_essai=0.0)
+        _registre.update(quand=_JAMAIS, table={}, dernier_essai=_JAMAIS)
 
 
 def entite_de(mac: str) -> str | None:

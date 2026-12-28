@@ -78,6 +78,15 @@ def test_table_mac_vers_entite_lue_dans_le_registre():
     assert table == {"AA:BB:CC:00:00:01": "switch.iphone_de_lea_acces_internet"}
 
 
+def test_registre_lu_meme_juste_apres_un_redemarrage_du_noeud(app, fausse_ha, monkeypatch):
+    """time.monotonic() repart de zéro avec la machine : une table jamais lue n'est pas fraîche."""
+    from app import ha
+    fausse_ha.ajouter("AA:BB:CC:00:00:01", "switch.x_acces_internet")
+    monkeypatch.setattr(ha.time, "monotonic", lambda: 40.0)
+    with app.app_context():
+        assert ha.entite_de("AA:BB:CC:00:00:01") == "switch.x_acces_internet"
+
+
 # --- Bloquer / accepter -----------------------------------------------------------------------
 
 def test_bloquer_puis_accepter_par_home_assistant(app, ajouter, fausse_ha, client):
