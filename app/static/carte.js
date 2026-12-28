@@ -113,7 +113,7 @@ async function charger() {
       /* On ne repose la carte que si quelque chose a changé : ni clignotement ni focus perdu. */
       const s = JSON.stringify([vue, D.livebox, D.cluster.pods, D.presence.fin.slice(0, 15), APP.map((a) => [a.id, a.nom, a.is_online, a.statut, a.surveille, a.absences])]);
       if (s !== signature) { signature = s; reposer(!premiere); }
-      if (premiere) [BOX, ...AUTRES].forEach((a, i) => entrer(a, .25 + i * .07));
+      if (premiere) [BOX, ...AUTRES].forEach((a, i) => entrer(a, .03 + i * .05));
       nouveaux.filter((a) => !a.pseudo).forEach((a) => { entrer(a, 0); annoncer(`Nouvel appareil : ${a.nom}`); });
     }
   } catch (e) {

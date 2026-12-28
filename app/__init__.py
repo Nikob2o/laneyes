@@ -69,6 +69,9 @@ def _migrer():
             if nom not in colonnes:
                 con.execute(text(sql))
                 logger.info("Migration : colonne devices.%s ajoutée", nom)
+        # Carte et journal lisent les relevés par période : sans index, toute la table est relue.
+        con.execute(text("CREATE INDEX IF NOT EXISTS ix_scan_records_temps "
+                         "ON scan_records (scan_time, device_id, scan_type)"))
         con.execute(text("CREATE TABLE IF NOT EXISTS migrations (nom VARCHAR(80) PRIMARY KEY, faite_le DATETIME)"))
     _migration_unique("os-nmap-peu-fiable-2026-11", _retirer_os_peu_fiable)
     _migration_unique("noms-mdns-nettoyes-2026-11", _nettoyer_noms_mdns)

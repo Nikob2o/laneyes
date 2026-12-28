@@ -219,3 +219,12 @@ def test_journal_raconte_arrivee_depart_geste_et_alerte(app, client, ajouter):
     assert [(x["genre"], x["nom"]) for x in e] == [("alerte", "Box"), ("geste", "Tablette"), ("depart", "Tablette"),
                                                   ("arrivee", "Tablette")]
     assert e[0]["alerte"] == "ports"  # « absent » n'est pas répété à côté du départ
+
+
+def test_les_releves_sont_lus_par_index(app):
+    from sqlalchemy import text
+    from app import db
+    with app.app_context():
+        plan = db.session.execute(text("EXPLAIN QUERY PLAN SELECT device_id, scan_time FROM scan_records "
+                                       "WHERE scan_time >= '2026-01-01' AND scan_time <= '2026-01-02'")).fetchall()
+    assert "ix_scan_records_temps" in str(plan)
