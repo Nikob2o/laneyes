@@ -31,3 +31,12 @@
   .z b{-webkit-line-clamp:2!important} .z{--w:94px} .z.seul{--w:118px}
   #volet{left:12px;right:12px;top:auto;bottom:4px;transform:none;width:auto;max-height:calc(100% - 184px);padding:16px 18px;border-radius:22px} #volet h2{font-size:19px} #volet dl{gap:5px 14px;margin:10px 0 12px}
 }
+#coeur.large{padding-top:72px} #coeur.large::before{inset:62px 0 -14px}
+.manque{color:var(--ambre)!important}
+.sur-carte.zoome .voile{background:rgba(2,6,9,.2)}
+@media (max-width:760px){#coeur.large{padding-top:62px} .sur-carte.zoome .voile{background:rgba(2,6,9,.6)}}
+#coeur.grand{padding-top:84px!important} #coeur.grand::before{inset:74px 0 -14px}
+.z.prise{--w:112px} .z.prise b{white-space:normal} .z.prise small{white-space:normal;color:var(--doux);font-size:10px}
+@media (max-width:760px){.z.prise{--w:90px} .z.prise b{font-size:12px}}
+/* la frise du temps est masquée au zoom : le texte peut descendre dans sa place sur un petit écran */
+.sur-carte.zoome #vue-carte{overflow:hidden} .zoome #scene{overflow:visible;clip-path:inset(0 0 -64px 0)}

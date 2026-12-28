@@ -90,7 +90,7 @@ function integrer(data) {
   ESPACES = Object.keys(n).sort((a, b) => n[b] - n[a] || a.localeCompare(b));
   for (const a of APP) {
     let e = EL.get(a.id);
-    if (!e) { e = creer(a.genre, () => a.k3s && window.Zoom && Zoom.ouvrir(a) ? null : a.pseudo ? null : ouvrirFiche(a.id)); EL.set(a.id, e); }
+    if (!e) { e = creer(a.genre, () => window.Zoom && Zoom.ouvrir(a) ? null : a.pseudo ? null : ouvrirFiche(a.id)); EL.set(a.id, e); }
     if (e.dataset.genre !== a.genre) { e.dataset.genre = a.genre; e.querySelector(".l").innerHTML = icone(a.genre); }
   }
   if (etaitDirect || instant > derniere()) instant = derniere();
@@ -499,7 +499,8 @@ new ResizeObserver(() => {
 window.CarteScene = {
   get D() { return D; }, get APP() { return APP; }, get W() { return W; }, get H() { return H; }, get C() { return C; }, get tel() { return tel; },
   get net() { return { e: net, px: W / 2, py: tel ? 28 : 34 }; },
-  P, EL, calme, teinte, nb, libPort, debitPort, direct, animer, reposer: () => placer(),
+  get AUTRES() { return AUTRES; }, get periode() { return periode; },
+  P, EL, calme, teinte, nb, icone, existe, libPort, libBande, debitPort, direct, animer, reposer: () => placer(),
 };
 return {
   montrer() { visible = true; t0 = performance.now(); signature = ""; if (D) { reposer(); } charger(); },
