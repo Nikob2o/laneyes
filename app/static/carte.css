@@ -109,7 +109,7 @@ button.n:hover .l{transform:scale(1.14)}
   .marque{flex:1}
   #scan{padding:6px 13px;font-size:13px}
   #resume{order:3;width:100%} .puce{flex:1;justify-content:center;padding:4px 6px;font-size:11px;gap:5px} .puce b{font-size:14px}
-  .nav{order:5;position:fixed;left:10px;right:10px;bottom:calc(6px + env(safe-area-inset-bottom));justify-content:space-between;background:rgba(10,22,29,.96)}
+  .nav{order:5;position:fixed;left:10px;right:10px;bottom:calc(6px + env(safe-area-inset-bottom));justify-content:space-between;background:#0a161d;box-shadow:0 0 0 12px #050b10,0 -14px 22px 12px #050b10;z-index:4}
   .nav a{flex:1 1 auto;text-align:center;padding:8px 4px;font-size:12px;white-space:nowrap}
   #temps{padding:4px 12px calc(58px + env(safe-area-inset-bottom));gap:8px}
   #direct{width:80px;font-size:12px}
@@ -126,3 +126,9 @@ button.n:hover .l{transform:scale(1.14)}
   #retour{left:10px;top:2px;font-size:13px}
 }
 @media (max-width:1180px){#legende.a-dire{display:block;left:12px;right:12px;bottom:2px;text-align:center;font-size:10.5px}}
+.n small i{font-style:normal;color:var(--doux)} .n small em{display:block;font-style:normal;color:var(--ambre)}
+.n.double .l::before{background:conic-gradient(from 0deg,var(--ambre),transparent 28%,transparent 50%,var(--ambre) 50.5%,transparent 70%);opacity:1}
+@media (max-width:760px){.n.dit b{-webkit-line-clamp:1;overflow-wrap:anywhere}}
+/* iPhone : la troisième ligne devient une pastille « ? » sur l'icône */
+@media (max-width:760px){.n.double small em{position:absolute;left:calc(50% + 9px);top:-5px;width:17px;height:17px;border-radius:50%;background:var(--ambre);font-size:0}
+.n.double small em::after{content:"?";display:block;font:700 12px/17px var(--mono);color:#1a1002;text-align:center;text-shadow:none}}

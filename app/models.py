@@ -198,7 +198,7 @@ class Reglage(db.Model):
     __tablename__ = "reglages"
 
     cle = db.Column(db.String(50), primary_key=True)
-    valeur = db.Column(db.String(255))
+    valeur = db.Column(db.Text)
 
 
 class ScanEvent(db.Model):

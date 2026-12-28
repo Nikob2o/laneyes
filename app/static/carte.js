@@ -31,6 +31,7 @@ let signature = "", minuteurLecture = null, enLecture = false, demandeLocale = f
 const ORDRE = ["ETH0", "ETH2", "ETH1", "ETH3", "ETH4", "wifi", "vu"];
 const rang = (g) => ORDRE.includes(g) ? ORDRE.indexOf(g) : ORDRE.length - 1.5;
 const groupeDe = (a) => !a.liaison ? "vu" : a.liaison.interface.startsWith("vap") ? "wifi" : a.liaison.interface;
+const placeRetenue = (a) => { const i = (D.livebox.places || {})[(a.mac_address || "").toUpperCase()]; return !i ? "vu" : i.startsWith("vap") ? "wifi" : i; };
 const debitPort = (i) => { const p = D.livebox.ports[i]; return p && p.rx != null && p.tx != null ? p.rx + p.tx : null; };
 const libPort = (i) => i === "ETH0" ? "port 2,5G" : i.startsWith("ETH") ? "port " + i.slice(3) : "Wi-Fi";
 const libBande = (a) => (a.liaison.bande || "Wi-Fi").replace("GHz", " GHz");
@@ -68,7 +69,7 @@ function integrer(data) {
     let a = parId.get(d.id);
     if (!a) { a = {}; parId.set(d.id, a); if (!premiere) nouveaux.push(a); }
     const k3s = d.pseudo ? d.k3s : noeuds.find((n) => n.ips.includes(d.ip_address)), box = !d.pseudo && d.ip_address === D.passerelle;
-    Object.assign(a, d, { nom: k3s ? k3s.nom : nomAffiche(d).replace(/\.(home|lan)$/, ""), k3s, box,
+    Object.assign(a, d, { nom: nomAffiche(d).replace(/\.(home|lan)$/, ""), k3s, box,
       liaison: D.livebox.liaisons[(d.mac_address || "").toUpperCase()],
       inconnu: !d.pseudo && !estIdentifie(d) && !(d.ip_address || "").includes(":") });
     a.genre = genreDe(a, box, k3s);
@@ -82,7 +83,7 @@ function integrer(data) {
   BOX = APP.find((a) => a.box);
   AUTRES = APP.filter((a) => a !== BOX && !a.pseudo);
   /* La place suit la dernière liaison connue : si Home Assistant se tait, les traits s'effacent, la carte ne bouge pas. */
-  AUTRES.forEach((a) => { if (a.liaison || !a.place) a.place = groupeDe(a); });
+  AUTRES.forEach((a) => { if (a.liaison || !a.place) a.place = a.liaison ? groupeDe(a) : placeRetenue(a); });
   AUTRES.sort((a, b) => rang(a.place) - rang(b.place) || a.nom.localeCompare(b.nom) || a.id - b.id);
   const n = {};
   D.cluster.pods.forEach((p) => { n[p.namespace] = (n[p.namespace] || 0) + 1; });
@@ -151,8 +152,12 @@ function etatDe(a) {
   e.classList.toggle("inconnu", a.inconnu && a.statut !== "bloque" && la);
   const sous = a.pseudo && a.box ? "" : a.statut === "bloque" ? "bloqué" : sansScan() ? "aucun scan" : alerte ? "ne répond plus" : !la ? (tel ? "" : direct() ? depuis(a) : "absent")
     : a.inconnu ? "à identifier" : vue === "cluster" && a.k3s ? `${a.k3s.pods} pods` : groupeDe(a) === "wifi" ? libBande(a) : "";
-  e.querySelector("b").textContent = a.nom; e.querySelector("small").textContent = sous;
-  e.setAttribute("aria-label", `${a.nom}, ${la ? "présent" : "absent"}${sous ? ", " + sous : ""}`);
+  /* Le nom donné passe devant ; celui du nœud reste lisible dessous. Bloqué et à identifier se cumulent. */
+  const noeud = a.k3s && a.k3s.nom !== a.nom ? a.k3s.nom : "", aussi = a.statut === "bloque" && a.inconnu ? "à identifier" : "";
+  e.classList.toggle("double", !!aussi); e.classList.toggle("dit", !!(noeud || sous));
+  e.querySelector("b").textContent = a.nom;
+  e.querySelector("small").innerHTML = [noeud && `<i>${esc(noeud)}</i>`, esc(sous)].filter(Boolean).join("<br>") + (aussi ? `<em>${aussi}</em>` : "");
+  e.setAttribute("aria-label", [a.nom, noeud, la ? "présent" : "absent", sous, aussi].filter(Boolean).join(", "));
   const garde = !filtre || (filtre === "on" && la) || (filtre === "off" && !la) || (filtre === "id" && a.inconnu) || (filtre === "bloc" && a.statut === "bloque");
   e.classList.toggle("eteint", !garde);
 }
@@ -298,7 +303,7 @@ function lumiere(t, p) {
   g.fillStyle = h; g.fillRect(0, 0, W, H);
 }
 function dessiner(now) {
-  const t = calme.matches ? 0 : now / 1000, p = calme.matches ? 1 : Math.min((now - t0) / 1100, 1), doux = 1 - (1 - p) ** 3;
+  const t = calme.matches ? 0 : now / 1000, p = calme.matches ? 1 : Math.max(0, Math.min((now - t0) / 1100, 1)) /* l'image peut dater d'avant le clic */, doux = 1 - (1 - p) ** 3;
   g.clearRect(0, 0, W, H);
   g.drawImage(fond, 0, 0, W, H);
   if (!calme.matches) lumiere(t, doux);
@@ -326,7 +331,7 @@ function dessiner(now) {
     const onde = (t % 4.5) / 4.5; if (!calme.matches) anneau(g, C[0], C[1], A * onde, B * onde, '95,242,196', .16 * (1 - onde), 1.5);
   } else points(t, doux);
   if (balayage) {
-    const k = (now - balayage) / 3600, a = -Math.PI / 2 + k * 6.2832, R = Math.hypot(A, B) + 60;
+    const k = Math.max(0, now - balayage) / 3600, a = -Math.PI / 2 + k * 6.2832, R = Math.hypot(A, B) + 60;
     if (k >= 1) { if (scanFini()) finBalayage(); else { balayage = now; passes = new Set(); } }
     else {
       g.save(); g.translate(...C); g.scale(1, B / A);
@@ -487,6 +492,7 @@ return {
   charger,
   async pret() { if (!D) await charger(); return !!D; },
   scanDemande(actif) { demandeLocale = actif; if (actif && visible && D) commencerBalayage(); },
+  genreHtml: (id) => { const a = parId.get(+id); return a ? icone(a.genre) : icone("autre"); },
   liaisonHtml: (id) => D ? liaisonHtml(id) : `<p class="petit">Liaison inconnue pour l'instant.</p>`, jourHtml, choisir,
 };
 })();

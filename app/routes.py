@@ -6,7 +6,7 @@ from functools import wraps
 from flask import Blueprint, Response, current_app, jsonify, redirect, render_template, request, session
 from sqlalchemy import and_, func, or_
 
-from app import alertes, auth, carte, db, dhcp, ha, jetons, kube, liaisons, reseaux, scanner, statuts, systeme
+from app import alertes, auth, carte, db, dhcp, ha, jetons, journal, kube, liaisons, reseaux, scanner, statuts, systeme
 from app.models import Device, EmpreinteDhcp, Geste, Notification, PortEvent, ScanRecord, ScanEvent
 from app.scanner import _get_local_info, quick_scan, deep_scan
 from config import Config
@@ -313,6 +313,7 @@ def api_carte():
     # La Livebox voit aussi des machines que Laneyes n'affiche pas (archivées) : on ne les envoie pas.
     macs = {(d.mac_address or "").upper() for d in devices}
     releve["liaisons"] = {m: v for m, v in releve["liaisons"].items() if m in macs}
+    releve["places"] = {m: v for m, v in liaisons.places().items() if m in macs}
     return jsonify({
         "maintenant": maintenant.isoformat(),
         "passerelle": str(maison[0].network_address + 1) if maison else None,
@@ -539,6 +540,18 @@ def api_events():
 
     events = query.order_by(ScanEvent.started_at.desc()).limit(limit).all()
     return jsonify([e.to_dict() for e in events])
+
+
+@main.route("/api/journal")
+def api_journal():
+    """Ce qui s'est passé sur le réseau en 7 jours : arrivées, départs, retours, gestes, alertes."""
+    suggestions = _suggestions()
+    devices = Device.query.filter(_visible()).all()
+    noms = {d.id: alertes.nom_et_source(d, suggestions)[0] for d in devices}
+    seuil = current_app.config.get("ALERTE_ABSENCES", 3)
+    return jsonify({"jours": journal.JOURS, "seuil_absences": seuil,
+                    "cadence_minutes": current_app.config.get("AUTO_SCAN_MINUTES", 0),
+                    "evenements": journal.evenements(devices, noms, seuil, _maintenant())})
 
 
 @main.route("/api/events/<int:event_id>")

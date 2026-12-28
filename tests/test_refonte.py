@@ -166,3 +166,10 @@ def test_polices_hebergees_sans_appel_exterieur(client):
         r = client.get(f"/static/polices/{f}")
         assert r.status_code == 200 and r.data[:4] == b"wOF2"
     assert "Open Font License" in (STATIQUE / "polices" / "LICENCE.txt").read_text()
+
+
+def test_carte_a_identifier_ne_declenche_pas_le_filtre_des_appareils():
+    """data-etat est capté par le filtre d'Appareils : les boutons Accepter et Bloquer resteraient muets."""
+    from pathlib import Path
+    js = (Path(__file__).parent.parent / "app/static/app.js").read_text()
+    assert 'data-etat="${' not in js

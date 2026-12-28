@@ -77,7 +77,17 @@
                     <button type="button" data-etat="offline" aria-pressed="false">Hors ligne <span class="mono discret" id="seg-offline"></span></button>
                     <button type="button" data-etat="all" aria-pressed="false">Tous <span class="mono discret" id="seg-all"></span></button>
                 </div>
-                <label class="case"><input type="checkbox" id="filtre-a-identifier"> À identifier seulement</label>
+                <label class="tri-mobile">Trier
+                    <select id="tri-mobile">
+                        <option value="">Présents d'abord</option>
+                        <option value="nom:1">Nom, A à Z</option>
+                        <option value="ip:1">Adresse IP</option>
+                        <option value="vu:1">Vus récemment</option>
+                        <option value="vu:-1">Vus il y a longtemps</option>
+                        <option value="fabricant:1">Fabricant</option>
+                        <option value="systeme:1">Système</option>
+                    </select>
+                </label>
                 <label class="recherche recherche-droite">{{ icone('recherche') }}<input type="search" id="recherche-appareils" placeholder="Nom, IP ou MAC" aria-label="Rechercher un appareil"></label>
             </div>
             <div class="carte carte-tableau defile">
@@ -93,6 +103,13 @@
             <p class="note" id="note-appareils"></p>
         </section>
 
+        <!-- À identifier -->
+        <section class="vue" id="vue-a-identifier" hidden>
+            <header class="entete"><div class="entete-titre"><h1>À identifier</h1>
+                <span class="secondaire">Donnez-lui un nom et il quitte cette page. Accepter ou bloquer n'y suffit pas.</span></div></header>
+            <div id="liste-a-identifier"></div>
+        </section>
+
         <!-- Alertes (V3) -->
         <section class="vue" id="vue-alertes" hidden>
             <header class="entete">
@@ -104,6 +121,10 @@
                     <button class="btn btn-secondaire" type="button" id="alertes-test">Envoyer une notification de test</button>
                 </div>
             </header>
+            <div class="carte">
+                <div class="carte-tete"><h2>Dernières alertes</h2></div>
+                <ul class="notifications" id="liste-notifications"></ul>
+            </div>
             <div class="rangee-cartes">
                 <div class="carte alertes-reglages">
                     <div class="carte-tete"><h2>Réglages</h2></div>
@@ -126,10 +147,6 @@
                     <h3 class="sous-titre-carte">Suggérés</h3>
                     <ul class="liste" id="liste-suggestions"></ul>
                 </div>
-            </div>
-            <div class="carte">
-                <div class="carte-tete"><h2>Dernières alertes</h2></div>
-                <ul class="notifications" id="liste-notifications"></ul>
             </div>
         </section>
 
@@ -171,11 +188,33 @@
         <!-- Journal -->
         <section class="vue" id="vue-journal" hidden>
             <header class="entete">
-                <div class="entete-titre">
-                    <h1>Journal des scans</h1>
-                    <span class="discret">{% if cadence_rapide %}Scan rapide toutes les {{ cadence_rapide }} min{% endif %}{% if cadence_rapide and cadence_approfondi %} · {% endif %}{% if cadence_approfondi %}scan approfondi toutes les {{ cadence_approfondi }} h{% endif %}</span>
+                <div class="entete-titre"><h1>Journal</h1><span class="secondaire">Sept jours sur le réseau de la maison</span></div>
+                <div class="segments" role="group" aria-label="Filtrer le récit">
+                    <button type="button" data-recit="tout" aria-pressed="true">Tout</button>
+                    <button type="button" data-recit="mouvements" aria-pressed="false">Mouvements</button>
+                    <button type="button" data-recit="gestes" aria-pressed="false">Gestes</button>
+                    <button type="button" data-recit="alertes" aria-pressed="false">Alertes</button>
                 </div>
-                <div class="segments" role="group" aria-label="Filtrer par type">
+            </header>
+            <div class="journal-colonnes">
+                <div class="carte"><div id="journal-evenements"></div><p class="note" id="journal-regle"></p></div>
+                <div class="journal-cote">
+                    <div class="carte courbe-carte">
+                        <div class="carte-tete"><h2>Appareils en ligne, 7 derniers jours</h2><span class="discret" id="courbe-ecart"></span></div>
+                        <div id="courbe"></div>
+                    </div>
+                    <div class="carte">
+                        <div class="carte-tete"><h2>Nouveaux cette semaine</h2></div>
+                        <ul class="liste" id="liste-nouveaux"></ul>
+                    </div>
+                </div>
+            </div>
+            <header class="entete entete-seconde">
+                <div class="entete-titre">
+                    <h2>Journal des scans</h2>
+                    <span class="petit">{% if cadence_rapide %}Scan rapide toutes les {{ cadence_rapide }} min{% endif %}{% if cadence_rapide and cadence_approfondi %} · {% endif %}{% if cadence_approfondi %}scan approfondi toutes les {{ cadence_approfondi }} h{% endif %}</span>
+                </div>
+                <div class="segments" role="group" aria-label="Filtrer les scans">
                     <button type="button" data-journal="tous" aria-pressed="true">Tous</button>
                     <button type="button" data-journal="quick" aria-pressed="false">Rapides</button>
                     <button type="button" data-journal="deep" aria-pressed="false">Approfondis</button>
@@ -229,6 +268,7 @@
         </div>
         <p class="petit acces-auto" id="fiche-acces-auto" hidden>Bloqué automatiquement par le mode strict, à sa première apparition. « Accepté » rétablit son accès.</p>
         <p class="petit secondaire">« En attente » ne bloque rien : l'appareil est seulement signalé. « Bloqué » coupe son accès Internet sur la Livebox, par Home Assistant ; il garde le réseau de la maison.</p>
+        <p class="petit acces-refus" id="fiche-acces-refus" hidden></p>
         <p class="etat-ligne acces-reel" id="fiche-acces-reel"></p>
         <div id="fiche-gestes"></div>
     </section>

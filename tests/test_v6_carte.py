@@ -174,3 +174,48 @@ def test_page_porte_tout_ce_que_les_scripts_cherchent(client):
     for f in ("app.js", "carte.js"):
         cherches = set(re.findall(r"""(?:\$|\bS)\(["']#([\w-]+)["']\)""", (statique / f).read_text()))
         assert cherches and cherches <= ids, (f, cherches - ids)
+
+
+def test_place_retenue_quand_home_assistant_se_tait(app, client, ajouter, box):
+    """La carte ne change pas de côté : la place survit à la panne et au redémarrage, pas la liaison."""
+    from app import liaisons
+    ajouter(MAC1, "10.9.8.7")
+    _attendre(app, "direct")
+    liaisons.vider_cache()   # redémarrage de Laneyes…
+    box["etats"] = None      # …pendant que Home Assistant est muet
+    _attendre(app, "muette")
+    v = client.get("/api/carte").get_json()["livebox"]
+    assert v["liaisons"] == {} and v["places"] == {MAC1: "vap5g0priv0"}
+
+
+def test_mouvements_ignore_les_courtes_absences():
+    from app.journal import mouvements
+    s = list(range(12))
+    assert mouvements(s, {0, 1, 4, 5, 6, 7, 8, 9, 10, 11}, 3) == []                     # 2 scans manqués
+    assert mouvements(s, {0, 1, 5, 6, 7, 8, 9, 10, 11}, 3) == [("depart", 1, None), ("retour", 5, 4)]
+    assert mouvements(s, set(range(9)), 3) == [("depart", 8, None)]
+    assert mouvements(s, set(range(3, 12)), 3) == [("retour", 3, None)]
+    assert mouvements(s, set(range(3, 12)), 3, ouverture_connue=False) == []            # il vient d'arriver
+    assert mouvements(s, set(), 3) == []
+
+
+def test_journal_raconte_arrivee_depart_geste_et_alerte(app, client, ajouter):
+    from app import db
+    from app.models import Geste, Notification, ScanRecord
+    a = ajouter(MAC1, "10.9.8.7", nom="Box")
+    b = ajouter(MAC2, "10.9.8.8", nom="Tablette", apparu_il_y_a=1)
+    t = maintenant()
+    with app.app_context():
+        for k in range(8):
+            q = t - timedelta(minutes=15 * k)
+            db.session.add(ScanRecord(device_id=a, scan_type="quick", scan_time=q))
+            if k >= 4:
+                db.session.add(ScanRecord(device_id=b, scan_type="quick", scan_time=q))
+        db.session.add(Geste(device_id=b, statut="bloque", origine="fiche", resultat="ok", quand=t - timedelta(minutes=5)))
+        for genre in ("ports", "absent"):
+            db.session.add(Notification(genre=genre, titre=genre, etat="envoyee", device_id=a, envoyee_le=t - timedelta(minutes=2)))
+        db.session.commit()
+    e = client.get("/api/journal").get_json()["evenements"]
+    assert [(x["genre"], x["nom"]) for x in e] == [("alerte", "Box"), ("geste", "Tablette"), ("depart", "Tablette"),
+                                                  ("arrivee", "Tablette")]
+    assert e[0]["alerte"] == "ports"  # « absent » n'est pas répété à côté du départ

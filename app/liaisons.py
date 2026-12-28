@@ -10,6 +10,7 @@
 La page n'attend jamais Home Assistant : `instantane()` rend la dernière valeur connue et la
 relit en arrière-plan, y compris au tout premier appel (état « chargement »).
 """
+import json
 import logging
 import re
 import threading
@@ -17,7 +18,8 @@ import time
 
 from flask import current_app
 
-from app import ha
+from app import db, ha
+from app.models import Reglage
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +98,28 @@ def construire(cartes: dict, etats: list[dict]) -> dict:
     return {"liaisons": liaisons, "ports": ports, "internet": internet, "trackers_desactives": cartes["desactives"]}
 
 
+CLE_PLACES = "dernieres_interfaces"
+
+
+def places() -> dict:
+    """{MAC: dernière interface connue}, gardé en base. Sert seulement à PLACER l'appareil sur la
+    carte : il ne change pas de côté quand Home Assistant se tait. Ce n'est pas une liaison."""
+    r = db.session.get(Reglage, CLE_PLACES)
+    try:
+        return dict(json.loads(r.valeur)) if r and r.valeur else {}
+    except ValueError:
+        return {}
+
+
+def _retenir_places(liaisons: dict):
+    """N'écrit en base que si une interface a changé."""
+    connues = places()
+    neuves = {**connues, **{mac: v["interface"] for mac, v in liaisons.items()}}
+    if neuves != connues:
+        db.session.merge(Reglage(cle=CLE_PLACES, valeur=json.dumps(neuves)))
+        db.session.commit()
+
+
 def _relire(app, generation):
     with app.app_context():
         valeur, erreur, cartes, relues = None, None, None, False
@@ -106,6 +130,7 @@ def _relire(app, generation):
             if cartes is None or age > DUREE_CORRESPONDANCE:
                 cartes, relues = correspondance(ha._lire_registre_ws()), True
             valeur = construire(cartes, ha._requete("GET", "/api/states") or [])
+            _retenir_places(valeur["liaisons"])
         except Exception as e:  # réseau, jeton, JSON : la carte dit « muette », elle ne casse pas
             erreur = type(e).__name__
             logger.warning("Liaisons de la Livebox illisibles : %s", e)

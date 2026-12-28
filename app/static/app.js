@@ -5,11 +5,11 @@
 const etat = {
     vue: "carte",
     filtreEtat: "online",
-    aIdentifier: false,
     tri: null,            // {cle, sens} : colonne choisie dans la liste des appareils
     noeud: "tous",        // filtre de la liste des pods
     recherche: "",
-    journal: "tous",
+    journal: "tous",      // filtre de la liste des scans
+    recit: "tout",        // filtre du récit, en haut du Journal
     fiche: null,          // appareil ouvert dans le panneau
 };
 
@@ -132,7 +132,7 @@ function systemeLong(d) {
 
 // Ordre du nom (V3) : donné à la main, nœud k3s, mDNS, hostname DNS, fabricant.
 const SOURCES_NOM = {
-    k3s: ["k3s", "Nom suggéré par l'API Kubernetes"],
+    k3s: ["k3s", "Nœud du cluster k3s"],
     mdns: ["mDNS", "Nom annoncé par l'appareil en mDNS"],
 };
 
@@ -148,7 +148,8 @@ function estIdentifie(d) {
 
 // Nom + badge quand le nom est suggéré (k3s, mDNS) et pas donné à la main.
 function celluleNom(d) {
-    const s = SOURCES_NOM[sourceNom(d)];
+    // Un nœud garde son badge k3s même quand il porte un nom donné à la main.
+    const s = SOURCES_NOM[d.nom_suggere ? "k3s" : sourceNom(d)];
     const badge = s ? `<span class="badge-k3s" title="${esc(s[1])}">${esc(s[0])}</span>` : "";
     return `<span class="nom-ligne"><span class="${estIdentifie(d) ? "" : "sans-nom"} tronque">${esc(nomAffiche(d))}</span>${badge}${puceStatut(d)}</span>`;
 }
@@ -165,8 +166,8 @@ function puceStatut(d) {
 function sousTitre(d) {
     if (!d.custom_name && d.nom_suggere) return d.nom_suggere_detail || "nœud k3s";
     if (sourceNom(d) === "mdns" && d.mdns_modele) return d.mdns_modele;
-    if (d.custom_name && d.hostname) return d.hostname;
-    return d.nom_suggere && d.custom_name ? `nœud k3s ${d.nom_suggere}` : "—";
+    if (d.custom_name && d.nom_suggere) return d.custom_name === d.nom_suggere ? d.nom_suggere_detail || "nœud k3s" : `${d.nom_suggere} · nœud k3s`;
+    return (d.custom_name && d.hostname) || "—";
 }
 
 function pastille(enLigne) {
@@ -187,14 +188,14 @@ function annoncer(texte, erreur = false) {
 
 function lireAncre() {
     const ancre = location.hash.replace(/^#\/?/, "");
-    if (ancre === "appareils") return { vue: "appareils", aIdentifier: false };
-    if (ancre === "a-identifier") return { vue: "appareils", aIdentifier: true };
-    if (ancre === "maison") return { vue: "appareils", aIdentifier: false };  // ancien lien
+    if (ancre === "appareils") return { vue: "appareils" };
+    if (ancre === "a-identifier") return { vue: "a-identifier" };
+    if (ancre === "maison") return { vue: "appareils" };  // ancien lien
     if (ancre === "cluster") return { vue: "cluster" };
     if (ancre === "journal") return { vue: "journal" };
     if (ancre === "alertes") return { vue: "alertes" };
     const fiche = /^appareil\/(\d+)$/.exec(ancre);  // lien des notifications ntfy
-    if (fiche) return { vue: "appareils", aIdentifier: false, fiche: fiche[1] };
+    if (fiche) return { vue: "appareils", fiche: fiche[1] };
     return { vue: "carte" };
 }
 
@@ -203,7 +204,7 @@ function afficherVue() {
     etat.vue = cible.vue;
     $$(".vue").forEach((v) => { v.hidden = true; });
     $$(".nav a").forEach((a) => a.removeAttribute("aria-current"));
-    const nav = cible.vue === "appareils" ? (cible.aIdentifier ? "a-identifier" : "appareils") : cible.vue === "cluster" ? "carte" : cible.vue;
+    const nav = cible.vue === "cluster" ? "carte" : cible.vue;
     $(`[data-vue="${nav}"]`).setAttribute("aria-current", "page");
     const carte = cible.vue === "carte";
     document.body.classList.toggle("sur-carte", carte);
@@ -212,16 +213,16 @@ function afficherVue() {
     if (!carte) Carte.cacher();
 
     if (cible.vue === "appareils") {
-        etat.aIdentifier = cible.aIdentifier;
-        // « Appareils » s'ouvre sur les appareils en ligne ; « À identifier » et une recherche, sur tous.
-        etat.filtreEtat = cible.aIdentifier || etat.recherche ? "all" : "online";
-        $("#filtre-a-identifier").checked = etat.aIdentifier;
-        majTitreAppareils();
+        // S'ouvre sur les appareils en ligne ; une recherche porte sur tous.
+        etat.filtreEtat = etat.recherche ? "all" : "online";
         $("#vue-appareils").hidden = false;
         if (cible.fiche) etat.filtreEtat = "all";
         majSegments();
         chargerAppareils();
         if (cible.fiche) ouvrirFiche(cible.fiche);
+    } else if (cible.vue === "a-identifier") {
+        $("#vue-a-identifier").hidden = false;
+        chargerAIdentifier();
     } else if (cible.vue === "alertes") {
         $("#vue-alertes").hidden = false;
         chargerAlertes();
@@ -271,6 +272,7 @@ const CLES_TRI = {
 function trierAppareils(liste) {
     $$("[data-tri]").forEach((b) => b.parentElement.setAttribute("aria-sort",
         etat.tri && etat.tri.cle === b.dataset.tri ? (etat.tri.sens > 0 ? "ascending" : "descending") : "none"));
+    $("#tri-mobile").value = etat.tri ? `${etat.tri.cle}:${etat.tri.sens}` : "";
     if (!etat.tri) return;
     const cle = CLES_TRI[etat.tri.cle];
     liste.sort((a, b) => {
@@ -283,7 +285,6 @@ let jetonAppareils = 0;
 async function chargerAppareils() {
     const params = new URLSearchParams();
     if (etat.filtreEtat !== "all") params.set("status", etat.filtreEtat);
-    if (etat.aIdentifier) params.set("a_identifier", "1");
     if (etat.recherche) params.set("q", etat.recherche);
     const jeton = ++jetonAppareils;
     let liste;
@@ -312,15 +313,69 @@ async function chargerAppareils() {
     const c = await chargerComptes();
     if (c) {
         const morceaux = [`${liste.length} appareil${liste.length > 1 ? "s" : ""} affiché${liste.length > 1 ? "s" : ""}`];
-        if (liste.some((d) => !d.custom_name && d.nom_suggere)) morceaux.push("le badge k3s marque un nom suggéré par l'API Kubernetes ; il s'efface dès que vous donnez votre propre nom");
         if (c.fantomes) morceaux.push(`${c.fantomes} hors ligne depuis plus de 7 jours, archivables en une fois`);
         $("#note-appareils").innerHTML = esc(morceaux.join(" · ")) +
             (c.fantomes ? ` · <button class="lien" type="button" data-archiver-fantomes>Archiver les fantômes</button>` : "");
     }
 }
 
-function majTitreAppareils() {
-    $("#titre-appareils").textContent = etat.aIdentifier ? "À identifier" : "Appareils";
+// --- À identifier -----------------------------------------------------------
+
+// De quoi reconnaître l'appareil, et les gestes sur place : la fiche reste à un clic pour le reste.
+async function chargerAIdentifier() {
+    const zone = $("#liste-a-identifier");
+    let liste;
+    try {
+        liste = await api("/api/devices?a_identifier=1");
+        await Carte.charger();
+        await Carte.pret();
+        liste = await Promise.all(liste.map((d) => api(`/api/devices/${d.id}`).catch(() => d)));
+    } catch (e) {
+        annoncer("Impossible de charger les appareils à identifier.", true);
+        return;
+    }
+    if (zone.contains(document.activeElement) && document.activeElement.value) return;  // ne pas effacer une saisie
+    zone.innerHTML = liste.map((d) => {
+        const indices = [
+            ["Fabricant", d.vendor || (macPrivee(d.mac_address) ? "MAC privée : sans doute un téléphone, une tablette ou une montre" : "Inconnu")],
+            ["Système", d.systeme ? systemeLong(d) : null],
+            ["Nom annoncé", (d.dhcp && d.dhcp.nom) || d.hostname],
+            ["Signature DHCP", d.dhcp && d.dhcp.classe],
+            ["Première vue", `${dateHeure(d.first_seen)} (${ilYaPhrase(d.first_seen)})`],
+            ["Dernière vue", ilYaPhrase(d.last_seen)],
+            ["Adresses", `${d.ip_address || "—"} · ${d.mac_address}`],
+        ].filter((x) => x[1]);
+        return `<article class="carte inconnu-carte" data-inconnu="${d.id}" data-ton="${d.statut === "bloque" ? "bloque" : "inconnu"}">
+            <header><span class="medaille">${Carte.genreHtml(d.id)}</span>
+                <div><h2>${esc(nomAffiche(d))}</h2><span class="etat-ligne">${pastille(d.is_online)}${d.is_online ? "En ligne" : "Hors ligne"} · ${esc(STATUTS[d.statut])}</span></div>
+                <button class="lien petit" type="button" data-fiche="${d.id}">Fiche</button></header>
+            <div class="inconnu-colonnes">
+                <dl class="fiche-champs">${indices.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
+                <div class="inconnu-mesures"><section class="fiche-bloc"><h2>Liaison</h2>${Carte.liaisonHtml(d.id)}</section>
+                <section class="fiche-bloc">${Carte.jourHtml(d.id) || "<h2>Présence</h2><p class='petit'>Pas encore de relevé.</p>"}</section></div>
+            </div>
+            <form class="inconnu-gestes" data-nommer-ici="${d.id}">
+                <input type="text" name="nom" placeholder="Son nom : « Tablette du salon »" aria-label="Nom de l'appareil" autocomplete="off">
+                <button class="btn btn-primaire" type="submit">Nommer</button>
+                ${d.statut === "accepte" ? "" : `<button class="btn btn-secondaire" type="button" data-poser="accepte" data-id="${d.id}">Accepter</button>`}
+                ${d.statut === "bloque" ? "" : `<button class="btn btn-danger" type="button" data-poser="bloque" data-id="${d.id}" ${d.blocage_refuse ? `disabled title="${esc(d.blocage_refuse)}"` : ""}>Bloquer</button>`}
+            </form>
+        </article>`;
+    }).join("") || `<div class="carte tout-va"><span class="medaille">${Carte.genreHtml(null)}</span><h2>Tout le monde a un nom</h2><p class="secondaire">Un appareil inconnu apparaîtra ici dès le prochain scan.</p></div>`;
+}
+
+async function nommerIci(form) {
+    const nom = form.elements.nom.value.trim();
+    if (!nom) { form.elements.nom.focus(); return; }
+    try {
+        await api(`/api/devices/${form.dataset.nommerIci}`, { method: "PUT", body: JSON.stringify({ custom_name: nom }) });
+    } catch (e) {
+        if (!(e.corps && e.corps.connexion)) annoncer(e.message || "Modification impossible.", true);
+        return;
+    }
+    annoncer(`C'est noté : « ${nom} ».`);
+    document.activeElement.blur();
+    rafraichir();
 }
 
 // --- Cluster k3s ----------------------------------------------------------
@@ -422,8 +477,11 @@ async function chargerAcces(d) {
     if (bloc.hidden) return;
     $$("[data-statut]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.statut === d.statut)));
     $("#fiche-acces-auto").hidden = !(d.statut === "bloque" && d.statut_auto);
-    // Box et nœuds : le serveur refuse le blocage, le bouton n'est pas proposé.
-    $('[data-statut="bloque"]').hidden = Boolean(d.blocage_refuse) && d.statut !== "bloque";
+    // Box et nœuds : le serveur refuse le blocage. Le bouton est grisé, et la raison écrite.
+    const refus = d.statut !== "bloque" && d.blocage_refuse;
+    $('[data-statut="bloque"]').disabled = Boolean(refus);
+    $("#fiche-acces-refus").hidden = !refus;
+    $("#fiche-acces-refus").textContent = refus ? `Blocage impossible : ${refus}.` : "";
     const reel = $("#fiche-acces-reel");
     reel.textContent = "Lecture de Home Assistant…";
     let a;
@@ -431,9 +489,12 @@ async function chargerAcces(d) {
     const r = a.reel;
     let texte;
     if (!a.ha_configure) texte = "Home Assistant n'est pas configuré : le statut est enregistré, rien n'est coupé.";
-    else if (r.raison) texte = r.raison + (d.statut === "bloque" ? " : le blocage s'appliquera dès qu'il apparaîtra." : ".");
+    else if (/^Pas d'interrupteur/.test(r.raison || "")) texte = d.statut === "bloque"
+        ? "Blocage enregistré, pas encore appliqué : la Livebox n'a pas d'interrupteur pour cet appareil. Il sera coupé dès qu'elle en présentera un."
+        : refus ? "La Livebox n'a pas d'interrupteur pour cet appareil." : "La Livebox n'a pas encore d'interrupteur pour cet appareil : un blocage serait enregistré, mais sans effet tant qu'elle n'en présente pas.";
+    else if (r.raison) texte = r.raison + ".";
     else texte = r.etat === "off" ? "Livebox : accès Internet coupé." : r.etat === "on" ? "Livebox : accès Internet ouvert." : `Livebox : ${r.etat}.`;
-    reel.innerHTML = `<span class="point ${r.ecart ? "point-echec" : r.etat === "off" ? "point-horsligne" : "point-enligne"}" aria-hidden="true"></span>${esc(texte)}` +
+    reel.innerHTML = `<span class="point ${r.ecart ? "point-echec" : !r.etat ? "point-attente" : r.etat === "off" ? "point-horsligne" : "point-enligne"}" aria-hidden="true"></span>${esc(texte)}` +
         (r.ecart ? `<span class="ecart">Écart : voulu « ${esc(STATUTS[a.statut])} », Home Assistant dit l'inverse.</span>` : "");
     $("#fiche-gestes").innerHTML = a.gestes.length ? `<ul class="historique">${a.gestes.map((g) => `
         <li>
@@ -444,19 +505,25 @@ async function chargerAcces(d) {
         </li>`).join("")}</ul>` : `<p class="vide-court">Aucun geste pour cet appareil.</p>`;
 }
 
+// Le même geste depuis la fiche et depuis « À identifier ». Bloquer se confirme toujours.
+async function poserStatut(d, statut) {
+    if (statut === "bloque" && !confirm(`Couper l'accès Internet de « ${nomAffiche(d)} » ? Il garde l'accès au réseau de la maison.`)) return null;
+    try {
+        const r = await api(`/api/devices/${d.id}/statut`, { method: "POST", body: JSON.stringify({ statut }) });
+        annoncer(`${STATUTS[statut]} : ${RESULTATS[r.geste.resultat] || r.geste.resultat}.`, r.geste.resultat === "echec");
+        rafraichir();
+        return r.appareil;
+    } catch (e) {
+        if (!(e.corps && e.corps.connexion)) annoncer(e.message || "Modification impossible.", true);
+        return null;
+    }
+}
+
 async function changerStatut(statut) {
     const d = etat.fiche;
     if (!d || d.statut === statut) return;
-    if (statut === "bloque" && !confirm(`Couper l'accès Internet de « ${nomAffiche(d)} » ? Il garde l'accès au réseau de la maison.`)) return;
-    try {
-        const r = await api(`/api/devices/${d.id}/statut`, { method: "POST", body: JSON.stringify({ statut }) });
-        etat.fiche = r.appareil;
-        annoncer(`${STATUTS[statut]} : ${RESULTATS[r.geste.resultat] || r.geste.resultat}.`, r.geste.resultat === "echec");
-        chargerAcces(r.appareil);
-        rafraichir();
-    } catch (e) {
-        if (!(e.corps && e.corps.connexion)) annoncer(e.message || "Modification impossible.", true);
-    }
+    const neuf = await poserStatut(d, statut);
+    if (neuf) { etat.fiche = { ...d, ...neuf }; chargerAcces(etat.fiche); }
 }
 
 async function chargerSession() {
@@ -696,37 +763,182 @@ async function lancerScan(type, cible = null) {
 
 const TYPES = { quick: "Rapide", deep: "Approfondi" };
 
+const jourDe = (iso) => dateUtc(iso).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+const heureDe = (iso) => dateUtc(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+
+function titreJour(iso) {
+    const j = jourDe(iso), hier = new Date(Date.now() - 86400000).toISOString();
+    return j === jourDe(new Date().toISOString()) ? "Aujourd'hui" : j === jourDe(hier) ? "Hier" : j;
+}
+
+function parJour(liste, cle) {
+    const jours = [];
+    liste.forEach((e) => {
+        const t = titreJour(e[cle]);
+        if (!jours.length || jours[jours.length - 1][0] !== t) jours.push([t, []]);
+        jours[jours.length - 1][1].push(e);
+    });
+    return jours;
+}
+
+function dureeAbsence(s) {
+    return s < 5400 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} j`;
+}
+
+// [genre pour la couleur, phrase, détail]
+function raconter(e) {
+    const nom = `<b>${esc(e.nom || "Appareil retiré")}</b>`;
+    if (e.genre === "arrivee") return ["arrivee", `${nom} est apparu pour la première fois`, ""];
+    if (e.genre === "depart") return ["depart", `${nom} n'est plus là`, "dernière réponse à cette heure"];
+    if (e.genre === "retour") return ["retour", `${nom} est revenu`, e.absence_s ? `après ${dureeAbsence(e.absence_s)}` : ""];
+    if (e.genre === "geste") {
+        const mot = { bloque: "bloqué", accepte: "accepté", attente: "remis en attente" }[e.statut] || e.statut;
+        return [e.statut === "bloque" ? "bloque" : "geste", `${nom} ${mot}`, `${ORIGINES[e.origine] || e.origine} · ${RESULTATS[e.resultat] || e.resultat}`];
+    }
+    return ["alerte", esc(e.titre), esc(e.message || "")];
+}
+
+let evenementsJournal = [], journalComplet = false;
+const FILTRES_JOURNAL = { tout: () => true, mouvements: (e) => ["arrivee", "depart", "retour"].includes(e.genre), gestes: (e) => e.genre === "geste", alertes: (e) => e.genre === "alerte" };
+
+function afficherEvenements() {
+    $$("[data-recit]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.recit === etat.recit)));
+    const liste = evenementsJournal.filter(FILTRES_JOURNAL[etat.recit]), montres = journalComplet ? liste : liste.slice(0, 25);
+    $("#journal-evenements").innerHTML = (parJour(montres, "quand").map(([t, l]) => `<h3 class="jour">${esc(t)}</h3><ol class="recit">${l.map((e) => {
+        const [genre, phrase, detail] = raconter(e);
+        const corps = `<span class="mono">${heureDe(e.quand)}</span><i class="recit-point" aria-hidden="true"></i><span class="recit-texte"><span>${phrase}</span>${detail ? `<span class="petit">${detail}</span>` : ""}</span>`;
+        return `<li data-genre="${genre}">${e.device_id ? `<button type="button" data-fiche="${e.device_id}">${corps}</button>` : `<div>${corps}</div>`}</li>`;
+    }).join("")}</ol>`).join("") || `<p class="vide">Rien à raconter sur 7 jours dans ce filtre.</p>`)
+        + (liste.length > montres.length ? `<button class="btn btn-secondaire" type="button" id="journal-plus">Voir les ${liste.length - montres.length} plus anciens</button>` : "");
+}
+
 async function chargerJournal() {
-    const params = new URLSearchParams({ limit: "200" });
-    if (etat.journal === "quick" || etat.journal === "deep") params.set("type", etat.journal);
-    if (etat.journal === "failed") params.set("status", "failed");
-    let evenements;
     try {
-        evenements = await api(`/api/events?${params}`);
+        const [j, tableau] = await Promise.all([api("/api/journal"), api("/api/dashboard")]);
+        evenementsJournal = j.evenements;
+        $("#journal-regle").textContent = `Un appareil est dit parti après ${j.seuil_absences} scans rapides sans réponse${j.cadence_minutes ? `, soit environ ${j.seuil_absences * j.cadence_minutes} min` : ""}.`;
+        afficherEvenements();
+        dessinerCourbe(tableau.timeline);
+        $("#liste-nouveaux").innerHTML = tableau.new_devices.map((d) => `
+            <li class="ligne-liste">${pastille(d.is_online)}
+                <button class="ligne-liste-texte" type="button" data-fiche="${d.id}">${celluleNom(d)}<span class="mono petit">${esc(ilYaPhrase(d.first_seen))}</span></button>
+            </li>`).join("") || `<li class="vide">Aucun nouvel appareil depuis 7 jours.</li>`;
     } catch (e) {
         annoncer("Impossible de charger le journal.", true);
-        return;
     }
+    chargerScans();
+}
+
+async function chargerScans() {
+    const params = new URLSearchParams({ limit: "100" });
+    if (etat.journal === "quick" || etat.journal === "deep") params.set("type", etat.journal);
+    if (etat.journal === "failed") params.set("status", "failed");
+    let scans;
+    try { scans = await api(`/api/events?${params}`); } catch (e) { annoncer("Impossible de charger les scans.", true); return; }
     $$("[data-journal]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.journal === etat.journal)));
-    $("#corps-journal").innerHTML = evenements.length ? evenements.map((e) => {
+    $("#corps-journal").innerHTML = parJour(scans, "started_at").map(([t, l]) => `<tr class="jour-ligne"><th colspan="6" scope="colgroup">${esc(t)}</th></tr>` + l.map((e) => {
         const echec = e.status === "failed";
-        const d = dateUtc(e.started_at);
-        const heure = d ? `${d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })} ${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}` : "—";
         return `<tr class="ligne-journal"${echec && e.message ? ` title="${esc(e.message.split("\n")[0])}"` : ""}>
-            <td><span class="cellule-nom"><span class="point ${echec ? "point-echec" : "point-enligne"}" aria-hidden="true"></span><span class="mono">${esc(heure)}</span>${echec ? `<span class="sr">échec</span>` : ""}</span></td>
+            <td><span class="cellule-nom"><span class="point ${echec ? "point-echec" : "point-enligne"}" aria-hidden="true"></span><span class="mono">${heureDe(e.started_at)}</span>${echec ? `<span class="sr">échec</span>` : ""}</span></td>
             <td class="secondaire">${esc(TYPES[e.scan_type] || e.scan_type)}</td>
             <td class="mono discret">${esc(e.target || "—")}</td>
             <td class="nombre mono">${echec ? "—" : esc(e.hosts_found)}</td>
             <td class="nombre mono ${e.new_devices ? "" : "discret"}">${echec ? "—" : esc(e.new_devices)}</td>
             <td class="nombre mono secondaire">${esc(duree(e.duration_ms))}</td>
         </tr>`;
-    }).join("") : `<tr><td colspan="6" class="vide">Aucun scan dans ce filtre.</td></tr>`;
+    }).join("")).join("") || `<tr><td colspan="6" class="vide">Aucun scan dans ce filtre.</td></tr>`;
+}
+
+function dateJM(iso) {
+    return `${iso.slice(8)}/${iso.slice(5, 7)}`;
+}
+
+// Le dernier point est la journée en cours : tracé en pointillé, et jamais pris comme
+// référence (son maximum n'est pas encore atteint). La comparaison se fait sur la
+// dernière journée complète.
+function dessinerCourbe(points) {
+    const conteneur = $("#courbe");
+    const valeurs = points.map((p) => p.hosts);
+    const connues = valeurs.filter((v) => v != null);
+    if (!connues.length) {
+        conteneur.innerHTML = `<p class="vide">Pas encore de scan rapide sur les 7 derniers jours.</p>`;
+        $("#courbe-ecart").textContent = "";
+        return;
+    }
+    // Largeur réelle du conteneur : les graduations gardent 11 px, même sur téléphone.
+    const L = Math.max(300, Math.round(conteneur.clientWidth || 760)), H = L < 500 ? 200 : 250;
+    const g = 40, d = L < 500 ? 24 : 16, h = 24, b = 30;
+    let min = Math.min(...connues), max = Math.max(...connues);
+    const pas = Math.max(1, Math.ceil((max - min + 2) / 4 / 5) * 5);
+    min = Math.max(0, Math.floor((min - 1) / pas) * pas);
+    max = min + pas * 4;
+    const x = (i) => g + (i * (L - g - d)) / (points.length - 1);
+    const y = (v) => h + ((max - v) * (H - h - b)) / (max - min);
+    const iJour = points.length - 1;
+
+    const grille = [0, 1, 2, 3, 4].map((k) => {
+        const v = min + k * pas;
+        return `<line x1="${g}" y1="${y(v)}" x2="${L - d}" y2="${y(v)}"/><text x="${g - 10}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+    }).join("");
+
+    // Journées complètes : trait plein ; une journée sans scan coupe la courbe.
+    const segments = [];
+    let courant = [];
+    points.slice(0, iJour).forEach((p, i) => {
+        if (p.hosts == null) { if (courant.length) segments.push(courant); courant = []; }
+        else courant.push([x(i), y(p.hosts)]);
+    });
+    if (courant.length) segments.push(courant);
+    const traces = segments.map((seg) => {
+        const pts = seg.map(([a, c]) => `${a},${c}`).join(" ");
+        const aire = seg.length > 1 ? `<polygon class="courbe-aire" points="${pts} ${seg[seg.length - 1][0]},${H - b} ${seg[0][0]},${H - b}"/>` : "";
+        return `${aire}<polyline class="courbe-ligne" points="${pts}"/>`;
+    }).join("");
+
+    // Journée en cours : pointillé depuis la veille, point creux et libellé.
+    const jour = points[iJour];
+    let enCours = "";
+    if (jour.hosts != null) {
+        const veille = points[iJour - 1];
+        const depart = veille && veille.hosts != null ? `<line class="courbe-en-cours" x1="${x(iJour - 1)}" y1="${y(veille.hosts)}" x2="${x(iJour)}" y2="${y(jour.hosts)}"/>` : "";
+        enCours = `${depart}<circle class="courbe-point-en-cours" cx="${x(iJour)}" cy="${y(jour.hosts)}" r="4"/>`;
+    }
+
+    // Dernier point d'une journée complète, mis en avant.
+    const complets = points.slice(0, iJour).map((p, i) => ({ ...p, i })).filter((p) => p.hosts != null);
+    const premier = complets[0];
+    const dernier = complets[complets.length - 1];
+    const pointPlein = dernier ? `<circle class="courbe-point" cx="${x(dernier.i)}" cy="${y(dernier.hosts)}" r="4"/>` : "";
+
+    const etiquettes = points.map((p, i) => {
+        const [, mois, j] = p.date.split("-");
+        if (L < 500 && i % 2 && i !== iJour) return "";
+        return `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${i === 0 ? `${j}/${mois}` : j}</text>`;
+    }).join("");
+
+    const morceaux = [];
+    if (premier) morceaux.push(`${premier.hosts} le ${dateJM(premier.date)}`);
+    if (dernier && dernier !== premier) morceaux.push(`${dernier.hosts} le ${dateJM(dernier.date)}`);
+    if (jour.hosts != null) morceaux.push(`${jour.hosts} aujourd'hui, journée en cours`);
+    conteneur.innerHTML = `<svg class="courbe" viewBox="0 0 ${L} ${H}" role="img" aria-label="${esc("Maximum d'appareils en ligne par jour : " + morceaux.join(", "))}">
+        <g class="courbe-grille">${grille}</g>${traces}${enCours}${pointPlein}
+        <g class="courbe-axe">${etiquettes}</g></svg>
+        ${jour.hosts != null ? `<p class="courbe-legende"><svg aria-hidden="true" width="24" height="8"><line class="courbe-en-cours" x1="2" y1="4" x2="22" y2="4"/></svg>Aujourd'hui, en cours : ${jour.hosts} pour l'instant</p>` : ""}`;
+
+    if (premier && dernier && dernier !== premier) {
+        const ecart = dernier.hosts - premier.hosts;
+        $("#courbe-ecart").textContent =
+            `${ecart > 0 ? "+" : ecart < 0 ? "−" : "±"}${Math.abs(ecart)} du ${dateJM(premier.date)} au ${dateJM(dernier.date)}`;
+    } else {
+        $("#courbe-ecart").textContent = "";
+    }
 }
 
 // --- Câblage --------------------------------------------------------------
 
 function rafraichir() {
     if (etat.vue === "appareils") chargerAppareils();
+    else if (etat.vue === "a-identifier") chargerAIdentifier();
     else if (etat.vue === "cluster") chargerCluster();
     else if (etat.vue === "alertes") chargerAlertes();
     else if (etat.vue === "journal") chargerJournal();
@@ -744,6 +956,12 @@ document.addEventListener("click", (ev) => {
     if (ev.target.closest("[data-archiver-fantomes]")) { archiverFantomes(); return; }
     const seg = ev.target.closest("[data-etat]");
     if (seg) { etat.filtreEtat = seg.dataset.etat; majSegments(); chargerAppareils(); return; }
+    const poser = ev.target.closest("[data-poser]");
+    if (poser) {
+        const nom = poser.closest("article").querySelector("h2").textContent;
+        poserStatut({ id: poser.dataset.id, nom_affiche: nom }, poser.dataset.poser);
+        return;
+    }
     const tri = ev.target.closest("[data-tri]");
     if (tri) {
         const cle = tri.dataset.tri;
@@ -761,7 +979,10 @@ document.addEventListener("click", (ev) => {
         return;
     }
     const j = ev.target.closest("[data-journal]");
-    if (j) { etat.journal = j.dataset.journal; chargerJournal(); }
+    if (j) { etat.journal = j.dataset.journal; chargerScans(); return; }
+    const recit = ev.target.closest("[data-recit]");
+    if (recit) { etat.recit = recit.dataset.recit; journalComplet = false; afficherEvenements(); return; }
+    if (ev.target.closest("#journal-plus")) { journalComplet = true; afficherEvenements(); }
 });
 
 document.addEventListener("keydown", (ev) => {
@@ -775,10 +996,13 @@ $("#recherche-appareils").addEventListener("input", (ev) => {
     clearTimeout(minuteurRecherche);
     minuteurRecherche = setTimeout(chargerAppareils, 200);
 });
-$("#filtre-a-identifier").addEventListener("change", (ev) => {
-    etat.aIdentifier = ev.target.checked;
-    majTitreAppareils();
+$("#tri-mobile").addEventListener("change", (ev) => {
+    const [cle, sens] = ev.target.value.split(":");
+    etat.tri = cle ? { cle, sens: +sens } : null;
     chargerAppareils();
+});
+document.addEventListener("submit", (ev) => {
+    if (ev.target.matches("[data-nommer-ici]")) { ev.preventDefault(); nommerIci(ev.target); }
 });
 $("#fiche-fermer").addEventListener("click", fermerFiche);
 $("#voile").addEventListener("click", fermerFiche);
