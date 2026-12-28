@@ -26,7 +26,10 @@ async function api(url, options = {}) {
     const corps = await resp.json().catch(() => ({}));
     if (resp.status === 401 && corps.connexion) {
         // V4 : une modification demande une session ; on y revient après la connexion.
-        location.href = `/connexion?suite=${encodeURIComponent(location.hash || "#/")}`;
+        // La modification refusée n'est jamais rejouée en silence : au retour, on rouvre la fiche et on le dit.
+        const retour = etat.fiche ? `#/appareil/${etat.fiche.id}` : location.hash || "#/";
+        sessionStorage.setItem("modification-perdue", String(Date.now()));
+        location.href = `/connexion?suite=${encodeURIComponent(retour)}`;
     }
     if (!resp.ok) {
         const err = new Error(corps.error || `HTTP ${resp.status}`);
@@ -175,13 +178,23 @@ function pastille(enLigne) {
 }
 
 let minuteurAnnonce = null;
-function annoncer(texte, erreur = false) {
+function annoncer(texte, erreur = false, duree = 5000) {
     const el = $("#annonce");
     el.textContent = texte;
     el.classList.toggle("annonce-erreur", erreur);
     el.hidden = false;
     clearTimeout(minuteurAnnonce);
-    minuteurAnnonce = setTimeout(() => { el.hidden = true; }, 5000);
+    minuteurAnnonce = setTimeout(() => { el.hidden = true; }, duree);
+}
+
+// Retour de la page de connexion après une modification refusée.
+async function direModificationPerdue() {
+    const quand = Number(sessionStorage.getItem("modification-perdue"));
+    sessionStorage.removeItem("modification-perdue");
+    if (!quand || Date.now() - quand > 15 * 60000) return;
+    const s = await api("/api/session").catch(() => null);
+    annoncer(s && s.connecte ? "Vous êtes connecté, mais la modification n'a pas été enregistrée : refaites-la."
+        : "Modification non enregistrée : il faut se connecter d'abord.", true, 15000);
 }
 
 // --- Navigation -----------------------------------------------------------
@@ -472,6 +485,10 @@ const RESULTATS = { ok: "appliqué", sans_ha: "voulu, Home Assistant non configu
 const ORIGINES = { fiche: "depuis la fiche", ntfy: "depuis la notification", auto: "automatique",
                    strict: "auto (mode strict)", migration: "migration" };
 
+// Avant le 28/12/2026, « rien à faire » était aussi enregistré quand l'interrupteur était indisponible.
+const resultatDit = (g) => g.resultat === "rien_a_faire" && g.etat_ha && !["on", "off"].includes(g.etat_ha)
+    ? "sans effet : interrupteur indisponible" : RESULTATS[g.resultat] || g.resultat;
+
 async function chargerAcces(d) {
     const bloc = $("#fiche-acces");
     bloc.hidden = d.reseau !== "maison";
@@ -491,20 +508,25 @@ async function chargerAcces(d) {
     let texte;
     if (!a.ha_configure) texte = "Home Assistant n'est pas configuré : le statut est enregistré, rien n'est coupé.";
     else if (/^Pas d'interrupteur/.test(r.raison || "")) texte = d.statut === "bloque"
-        ? "Blocage enregistré, pas encore appliqué : la Livebox n'a pas d'interrupteur pour cet appareil. Il sera coupé dès qu'elle en présentera un."
+        ? "Blocage enregistré, pas encore appliqué : la Livebox n'a pas d'interrupteur pour cet appareil."
         : refus ? "La Livebox n'a pas d'interrupteur pour cet appareil." : "La Livebox n'a pas encore d'interrupteur pour cet appareil : un blocage serait enregistré, mais sans effet tant qu'elle n'en présente pas.";
     else if (r.raison) texte = r.raison + ".";
     else texte = r.etat === "off" ? "Livebox : accès Internet coupé." : r.etat === "on" ? "Livebox : accès Internet ouvert." : d.statut === "bloque"
         ? "Blocage non confirmé : la Livebox ne dit pas si l'accès est coupé. C'est courant quand elle ne voit plus l'appareil."
         : "La Livebox ne dit pas si l'accès est ouvert ou coupé. C'est courant quand elle ne voit plus l'appareil.";
+    // Un blocage déjà en suspens s'appliquera seul. Sinon, un geste explicite le relance.
+    const dernier = a.gestes[0], enSuspens = dernier && dernier.statut === "bloque" && ["indisponible", "entite_absente", "sans_ha"].includes(dernier.resultat);
+    if (d.statut === "bloque" && enSuspens && r.etat !== "off") texte += " Laneyes le coupera dès que la Livebox le présentera de nouveau.";
+    const relancer = a.ha_configure && d.statut === "bloque" && r.etat !== "off" && !enSuspens;
     reel.innerHTML = `<span class="point ${r.ecart ? "point-echec" : !["on", "off"].includes(r.etat) ? "point-attente" : r.etat === "off" ? "point-horsligne" : "point-enligne"}" aria-hidden="true"></span><span>${esc(texte)}` +
-        (r.ecart ? `<br><span class="ecart">Écart : voulu « ${esc(STATUTS[a.statut])} », Home Assistant dit l'inverse.</span>` : "") + "</span>";
+        (r.ecart ? `<br><span class="ecart">Écart : voulu « ${esc(STATUTS[a.statut])} », Home Assistant dit l'inverse.</span>` : "")
+        + (relancer ? `<br><button class="btn btn-danger btn-petit" type="button" id="relancer-blocage">Réessayer le blocage</button>` : "") + "</span>";
     $("#fiche-gestes").innerHTML = a.gestes.length ? `<ul class="historique">${a.gestes.map((g) => `
         <li>
             <span class="mono">${esc(dateHeure(g.quand))}</span>
             <span>${esc(STATUTS[g.statut] || g.statut)}</span>
             <span class="secondaire">${esc(ORIGINES[g.origine] || g.origine)}${g.client ? ` · <span class="mono">${esc(g.client)}</span>` : ""}</span>
-            <span class="changement ${g.resultat === "echec" ? "historique-ouvert" : ""}">${esc(RESULTATS[g.resultat] || g.resultat)}</span>
+            <span class="changement ${g.resultat === "echec" ? "historique-ouvert" : ""}">${esc(resultatDit(g))}</span>
         </li>`).join("")}</ul>` : `<p class="vide-court">Aucun geste pour cet appareil.</p>`;
 }
 
@@ -522,9 +544,9 @@ async function poserStatut(d, statut) {
     }
 }
 
-async function changerStatut(statut) {
+async function changerStatut(statut, relance = false) {
     const d = etat.fiche;
-    if (!d || d.statut === statut) return;
+    if (!d || (d.statut === statut && !relance)) return;
     const neuf = await poserStatut(d, statut);
     if (neuf) { etat.fiche = { ...d, ...neuf }; chargerAcces(etat.fiche); }
 }
@@ -796,7 +818,7 @@ function raconter(e) {
     if (e.genre === "retour") return ["retour", `${nom} est revenu`, e.absence_s ? `après ${dureeAbsence(e.absence_s)}` : ""];
     if (e.genre === "geste") {
         const mot = { bloque: "bloqué", accepte: "accepté", attente: "remis en attente" }[e.statut] || e.statut;
-        return [e.statut === "bloque" ? "bloque" : "geste", `${nom} ${mot}`, `${ORIGINES[e.origine] || e.origine} · ${RESULTATS[e.resultat] || e.resultat}`];
+        return [e.statut === "bloque" ? "bloque" : "geste", `${nom} ${mot}`, `${ORIGINES[e.origine] || e.origine} · ${resultatDit(e)}`];
     }
     return ["alerte", esc(e.titre), esc(e.message || "")];
 }
@@ -961,7 +983,7 @@ document.addEventListener("click", (ev) => {
     const scan = ev.target.closest("[data-scan]");
     if (scan) { lancerScan(scan.dataset.scan); return; }
     if (ev.target.closest("[data-archiver-fantomes]")) { archiverFantomes(); return; }
-    const seg = ev.target.closest("[data-etat]");
+    const seg = ev.target.closest(".segments [data-etat]");  // pas la fiche, qui porte aussi data-etat
     if (seg) { etat.filtreEtat = seg.dataset.etat; majSegments(); chargerAppareils(); return; }
     const poser = ev.target.closest("[data-poser]");
     if (poser) {
@@ -989,6 +1011,7 @@ document.addEventListener("click", (ev) => {
     if (j) { etat.journal = j.dataset.journal; chargerScans(); return; }
     const recit = ev.target.closest("[data-recit]");
     if (recit) { etat.recit = recit.dataset.recit; journalComplet = false; afficherEvenements(); return; }
+    if (ev.target.closest("#relancer-blocage")) { changerStatut("bloque", true); return; }
     if (ev.target.closest("#journal-plus")) { journalComplet = true; afficherEvenements(); }
 });
 

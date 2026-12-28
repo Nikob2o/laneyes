@@ -56,7 +56,7 @@ def evenements(devices: list, noms: dict, seuil: int, maintenant) -> list[dict]:
         for genre, quand, absence in mouvements(scans, vus[d.id], max(1, seuil), not nouveau):
             ajouter(genre, quand, d.id, **({"absence_s": int(absence.total_seconds())} if absence else {}))
     for g in Geste.query.filter(Geste.quand >= debut):
-        ajouter("geste", g.quand, g.device_id, statut=g.statut, origine=g.origine, resultat=g.resultat)
+        ajouter("geste", g.quand, g.device_id, statut=g.statut, origine=g.origine, resultat=g.resultat, etat_ha=g.etat_ha)
     for n in Notification.query.filter(Notification.envoyee_le >= debut, Notification.genre.in_(GENRES_ALERTE)):
         ajouter("alerte", n.envoyee_le, n.device_id, alerte=n.genre, titre=n.titre, message=n.message)
     out.sort(key=lambda e: e["quand"], reverse=True)

@@ -462,3 +462,5 @@ textarea:focus { border-color: var(--accent); }
     .segments button { padding: 0 11px; }
     .tableau .jour-ligne th { padding: 14px 16px 6px; }
 }
+
+#relancer-blocage { margin-top: 8px; }

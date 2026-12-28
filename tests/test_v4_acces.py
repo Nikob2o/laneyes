@@ -506,3 +506,21 @@ def test_accepter_un_interrupteur_indisponible_reste_non_confirme(app, ajouter, 
     i = _appareil(app, ajouter)
     assert client.post(f"/api/devices/{i}/statut", json={"statut": "accepte"}).get_json()["geste"]["resultat"] \
         == "indisponible"
+
+
+def test_relancer_un_blocage_jamais_applique(app, ajouter, fausse_ha, client):
+    """Cas d'iphonen : vieux geste « déjà en place » alors que rien n'était coupé. Le relancer le met en suspens."""
+    from app import db, statuts
+    from app.models import Device, Geste
+    fausse_ha.ajouter("AA:BB:CC:00:00:01", "switch.x_acces_internet", "unavailable")
+    i = _appareil(app, ajouter)
+    with app.app_context():
+        db.session.get(Device, i).statut = "bloque"
+        db.session.add(Geste(device_id=i, statut="bloque", origine="fiche", resultat="rien_a_faire", etat_ha="unavailable"))
+        db.session.commit()
+    r = client.post(f"/api/devices/{i}/statut", json={"statut": "bloque"})
+    assert r.get_json()["geste"]["resultat"] == "indisponible"
+    fausse_ha.etats["switch.x_acces_internet"] = "on"
+    with app.app_context():
+        assert statuts.reappliquer() == 1
+    assert fausse_ha.etats["switch.x_acces_internet"] == "off"

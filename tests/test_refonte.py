@@ -173,3 +173,9 @@ def test_carte_a_identifier_ne_declenche_pas_le_filtre_des_appareils():
     from pathlib import Path
     js = (Path(__file__).parent.parent / "app/static/app.js").read_text()
     assert 'data-etat="${' not in js
+
+
+def test_le_filtre_des_appareils_n_avale_que_ses_propres_clics():
+    from pathlib import Path
+    js = (Path(__file__).parent.parent / "app/static/app.js").read_text()
+    assert 'closest("[data-etat]")' not in js and 'closest(".segments [data-etat]")' in js
