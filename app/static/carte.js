@@ -424,20 +424,28 @@ function horloge() {
   const cur = S("#curseur"), t = new Date(finA(instant));
   cur.max = derniere(); cur.value = instant;
   const h = t.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }), j = t.toLocaleDateString("fr-FR", { weekday: "short", day: "numeric" });
-  const texte = direct() ? "Direct" : periode === "7j" ? `${j} ${t.getHours()} h` : h;
-  S("#heure").textContent = texte; cur.setAttribute("aria-valuetext", texte); S("#direct").classList.toggle("actif", direct());
+  const hier = t.toDateString() !== new Date().toDateString(), texte = direct() ? "Maintenant" : periode === "7j" ? `${j}, ${t.getHours()} h` : `${hier ? "Hier" : "Aujourd'hui"}, ${h}`;
+  S("#heure").textContent = texte; cur.setAttribute("aria-valuetext", texte); S("#rejeu").classList.toggle("passe", !direct());
   document.querySelectorAll("[data-periode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.periode === periode)));
 }
 function reposer(stable = false) { S("#scene").classList.toggle("stable", stable); placer(); window.Zoom?.construire(); resume(); frise(); horloge(); animer(); }
 function regler(v) { instant = Math.max(0, Math.min(derniere(), +v)); reposer(true); }
 let lecture = null;
-const arreterLecture = () => { clearInterval(lecture); lecture = null; };
+const arreterLecture = () => { clearInterval(lecture); lecture = null; S("#lecture").classList.remove("lit"); S("#lecture").setAttribute("aria-label", "Lire la période"); };
+/* Fermée, la barre n'est qu'un bouton et la carte montre maintenant ; dépliée, elle rejoue la période. */
+function plier(ferme) {
+  if (S("#rejeu").hidden === ferme) return;
+  S("#rejeu").hidden = ferme; S("#revoir").hidden = !ferme; S("#revoir").setAttribute("aria-expanded", String(!ferme)); S("#temps").classList.toggle("deplie", !ferme);
+}
+S("#revoir").onclick = (e) => { if (!D) return; plier(false); frise(); horloge(); if (!calme.matches) S("#lecture").click(); if (!e.detail) S("#lecture").focus(); };
+S("#rejeu").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); S("#direct").click(); S("#revoir").focus(); } });
 S("#curseur").oninput = (e) => { if (!D) return; arreterLecture(); regler(e.target.value); };
-S("#direct").onclick = () => { if (!D) return; arreterLecture(); regler(derniere()); };
+S("#direct").onclick = () => { if (!D) return; arreterLecture(); plier(true); regler(derniere()); };
 S("#lecture").onclick = () => {
   if (!D) return;
   if (lecture) { arreterLecture(); return; }
-  regler(0); lecture = setInterval(() => { regler(instant + 1); if (direct()) arreterLecture(); }, periode === "7j" ? 60 : 80);
+  S("#lecture").classList.add("lit"); S("#lecture").setAttribute("aria-label", "Mettre en pause");
+  regler(direct() ? 0 : instant); lecture = setInterval(() => { regler(instant + 1); if (direct()) arreterLecture(); }, periode === "7j" ? 90 : 140);
 };
 S("#periodes").onclick = (e) => { const b = e.target.closest("[data-periode]"); if (!b || b.dataset.periode === periode || !D) return;
   arreterLecture(); periode = b.dataset.periode; instant = derniere(); charger(); };
@@ -492,7 +500,9 @@ new ResizeObserver(() => {
   const r = S("#scene").getBoundingClientRect(), q = Math.min(devicePixelRatio || 1, 2);
   W = r.width; H = r.height;
   if (!W || !H) return;
-  tel = W < 700; toile.width = W * q; toile.height = H * q; g.setTransform(q, 0, 0, q, 0, 0);
+  tel = W < 700; toile.width = Math.round(W * q); toile.height = Math.round(H * q);
+  /* affichée à sa taille exacte : sinon le navigateur la redimensionne à chaque image */
+  toile.style.width = toile.width / q + "px"; toile.style.height = toile.height / q + "px"; g.setTransform(q, 0, 0, q, 0, 0);
   if (D) { reposer(true); dessiner(performance.now()); }
 }).observe(S("#scene"));
 

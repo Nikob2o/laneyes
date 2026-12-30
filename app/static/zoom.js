@@ -89,6 +89,7 @@ function ouvrirContenu(n) {
   disposer(n, Object.keys(espaces).sort().map((e) => espaces[e].length === 1 ? pod(espaces[e][0]) : { id: `e:${a.k3s.nom}/${e}`, type: "app", nom: e, espace: e, pods: espaces[e] }), false, false, X.tel ? .13 : X.H < 640 ? .12 : 0);
   n.pods = Object.values(espaces).flat();
   n.enfants.filter((e) => e.type === "app").forEach((e) => disposer(e, e.pods.map(pod), true));
+  centrer(n);
 }
 function construire() {
   const { D, APP, P, C } = X;
@@ -96,7 +97,7 @@ function construire() {
   const poser = (a, type, id) => { const p = P.get(a), n = { id, type, nom: a.nom, a, parent: racine, x: p[0], y: p[1], k: PAS, enfants: [] }; racine.enfants.push(n); return n; };
   for (const a of APP) {
     if (!P.has(a) || !X.existe(a)) continue;
-    if (a.box) { construireBox(poser(a, "box", "box")); continue; }
+    if (a.box) { { const n = poser(a, "box", "box"); construireBox(n); centrer(n); } continue; }
     ouvrirContenu(poser(a, a.k3s ? "noeud" : "appareil", "a:" + a.id));
   }
   /* on garde le chemin ouvert ; un objet disparu nous ramène à son parent */
@@ -385,8 +386,13 @@ function viser(o) {
 }
 function descendre(o, clavier = document.activeElement?.matches(":focus-visible")) {
   if ((performance.now() - dernierBouge < 260 && !clavier) || pince) return;   /* second clic d'un double-clic, fin d'un pincement */
+  /* toucher l'objet déjà au centre, c'est aller plus près : sa fiche, ou le bout du chemin */
+  if (o === chemin[stable]) { o = o.enfants?.find((e) => e.central); if (!o) return bout(); }
   const but = viser(o); if (but) aller(chemin.indexOf(but), clavier);
 }
+const fin = document.createElement("p"); fin.id = "bout"; fin.hidden = true; fin.setAttribute("role", "status"); S("#scene").append(fin);
+let finMinuteur = 0;
+function bout() { fin.textContent = "Tu es au plus près : il n'y a rien de plus à ouvrir ici."; fin.hidden = false; clearTimeout(finMinuteur); finMinuteur = setTimeout(() => { fin.hidden = true; }, 2400); }
 const remonter = (clavier) => aller(Math.round(cible) - 1, clavier);
 /* l'objet à ouvrir sous le pointeur, au niveau où l'on se trouve */
 function sousPointeur(x, y) {
@@ -403,7 +409,7 @@ function pousser(du, x, y) {
   cible = Math.max(0, Math.min(chemin.length - 1 + (chemin.at(-1).enfants?.length ? 0 : .1), stable + 1, cible + du)); cible = Math.max(cible, stable - 1);
   clearTimeout(minuteur); X.animer();
 }
-function caler() { const d = cible - stable; aller(d > .1 ? stable + 1 : d < -.1 ? stable - 1 : stable); }
+function caler() { const d = cible - stable; if (d > .04 && stable === chemin.length - 1 && !chemin[stable].enfants?.length) bout(); aller(d > .1 ? stable + 1 : d < -.1 ? stable - 1 : stable); }
 const scene = S("#scene"), ou = (e) => { const r = scene.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 /* Un geste = un niveau. Un geste de molette dure tant que ses crans (ou l'élan du pavé tactile) se suivent
    à moins de SILENCE ms ; une fois le niveau changé, le reste du geste et tout le trajet sont ignorés. */
@@ -423,14 +429,14 @@ scene.addEventListener("wheel", (e) => {
 }, { passive: false });
 /* Le pincement s'écoute sur toute la page : la fiche est une fenêtre posée par-dessus la carte, et un doigt
    peut tomber sur le bandeau. Un seul doigt n'est jamais retenu : les panneaux défilent comme d'habitude. */
-let pince = null;
+let pince = null, pinceFin = 0;
 const F = S("#fiche"), surCarte = () => !scene.closest("[hidden]") && !document.querySelector("dialog[open]");
 const ficheOuverte = () => !F.hidden && cible > 0;
 const ecart = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
 const retenir = (e) => { if (e.cancelable) e.preventDefault(); };   /* Safari ne laisse plus rien annuler une fois le défilement commencé */
 document.addEventListener("touchstart", (e) => {
   if (e.touches.length !== 2 || !surCarte() || (!F.hidden && !ficheOuverte())) return;
-  retenir(e); clearTimeout(minuteur);
+  retenir(e); clearTimeout(minuteur); clearTimeout(pinceFin);   /* un pincement enchaîné ne se fait plus effacer par la fin du précédent */
   const [a, b] = [ou(e.touches[0]), ou(e.touches[1])]; pince = { d: ecart(e.touches), c: cible, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, fiche: ficheOuverte(), r: 1 };
 }, { passive: false });
 document.addEventListener("touchmove", (e) => {
@@ -442,7 +448,7 @@ document.addEventListener("touchmove", (e) => {
 const lacher = (e) => {
   if (!pince || e.touches.length >= 2) return;
   if (pince.fiche) { F.style.transform = F.style.opacity = ""; if (pince.r < .87 && !F.hidden) fermerFiche(); } else caler();
-  setTimeout(() => { pince = null; }, 120);
+  clearTimeout(pinceFin); pinceFin = setTimeout(() => { pince = null; }, 120);
 };
 document.addEventListener("touchend", lacher); document.addEventListener("touchcancel", lacher);
 ["gesturestart", "gesturechange"].forEach((n) => document.addEventListener(n, (e) => { if (surCarte() && (F.hidden || ficheOuverte())) e.preventDefault(); }, { passive: false }));

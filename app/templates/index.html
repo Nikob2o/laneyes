@@ -47,16 +47,20 @@
         <p id="carte-panne" role="status" hidden></p>
     </div>
     <div id="temps">
-        <button id="lecture" type="button" aria-label="Rejouer la période"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></button>
-        <div id="periodes" role="group" aria-label="Période">
-            <button type="button" data-periode="24h" aria-pressed="true">24 h</button>
-            <button type="button" data-periode="7j" aria-pressed="false">7 j</button>
+        <button id="revoir" type="button" aria-expanded="false" aria-controls="rejeu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4h4M12 8v4.5l3 1.8"/></svg><span>Revoir la journée</span></button>
+        <div id="rejeu" hidden>
+            <p><b id="heure" role="status">Maintenant</b><span id="rejeu-aide">Fais glisser pour voir qui était là.</span></p>
+            <button id="direct" type="button">Fermer</button>
+            <button id="lecture" type="button" aria-label="Lire la période"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="lire" d="M8 5.5v13l11-6.5z"/><path class="pause" d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg></button>
+            <div id="frise">
+                <canvas id="histo" aria-hidden="true"></canvas>
+                <input id="curseur" type="range" min="0" max="95" value="95" aria-label="Instant affiché sur la carte">
+            </div>
+            <div id="periodes" role="group" aria-label="Période">
+                <button type="button" data-periode="24h" aria-pressed="true">24 h</button>
+                <button type="button" data-periode="7j" aria-pressed="false">7 j</button>
+            </div>
         </div>
-        <div id="frise">
-            <canvas id="histo" aria-hidden="true"></canvas>
-            <input id="curseur" type="range" min="0" max="95" value="95" aria-label="Instant affiché sur la carte">
-        </div>
-        <button id="direct" type="button" class="actif"><i aria-hidden="true"></i><span id="heure">Direct</span></button>
     </div>
 </main>
 
